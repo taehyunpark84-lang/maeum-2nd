@@ -666,3 +666,11 @@
 - 사용자 요청으로 로컬 main의 GitHub 업로드 진행. 원격 main fetch 후 원격 전용 커밋 0개/로컬 전용 7개 및 일반 fast-forward 푸시 가능 확인.
 - 업로드 대상에서 환경 파일·개인 DB·모델 가중치 제외 및 API 키 패턴 없음 확인. 한국어 요약/설명을 docs/RELEASE_2026_11_27.md와 업로드용 커밋 메시지에 작성. 기존 커밋 이력은 보존.
 - 앱 코드 변경이 없어 기존 main 검증(백엔드 81개/모바일 58개·타입 검사/린트)을 유지하며 테스트 재실행 없음. 클라우드 접속·배포·서버 재시작 없음. 실제 푸시 결과는 Git 명령 및 원격 커밋 해시로 확인.
+
+## 2026-11-30 — 추가 수정용 워크트리와 실제 AI 로컬 환경 준비
+- GitHub main fetch 후 로컬/원격 96f5663 일치 확인. main에서 codex/local-development 및 C:\dev\maeum-development 생성, 이 채팅에 연결. 기존 main의 미커밋 변경과 다른 worktree는 보존.
+- 백엔드/감정모델 새 venv 및 모바일 npm ci. 기존 review의 서버용 키를 새 backend/.env에만 적용하고 AI_MODE=openai, 모바일 api 및 개발 플래그 구성. 키 값 출력 없음, 원본 환경 해시 보존. 모델 safetensors 복사 후 기존 SHA256 검증, DB·사용자 기록·이미지 복사 없음.
+- 별도 SQLite 개발 DB 생성 및 i118_community_feed 마이그레이션/schema check 통과. 업무 테이블 19개 0건, integrity/foreign_key_check 정상. 백엔드 pip check, 격리 pytest 81개 통과. 모바일 typecheck/lint/테스트 58개 통과.
+- 합성 입력으로 실제 텍스트 응답 1회·이미지 생성 1회 및 PNG 1024x1536 확인. 실제 API 비용 발생, 개발 DB 기록 없음. 실행 안내 docs/LOCAL_DEVELOPMENT_2026_11_30.md 작성. 모델 설치/서비스 실행 검증은 진행 중이며 결과는 후속 기록.
+- 최종 실행 검증: 감정모델 설치/pip check/import 완료. 이 worktree 실행기로 API localhost/LAN health openai, 독립 worker 실행, KoELECTRA HTTP 추론 및 백엔드 classify_story 연결 통과. Expo Go Android 매니페스트와 실제 LAN Android 번들 1,668 모듈 생성, 개발 앱 이름·API 주소 확인. 검증용 프로세스만 모두 종료.
+- 실제 사용 DB는 계속 19개 업무 테이블 0건으로 유지. 기존 LOCAL_DEVELOPMENT.md에는 새 안내 링크만 추가하고 이전 기록 보존. 사용자 직접 실행 방식 유지. 휴대폰 실제 조작/전체 실제 AI 그림일기 흐름·독립 APK/iOS는 이번 검증에 포함하지 않음. 새 브랜치 문서만 커밋하며 main 병합·GitHub 푸시·운영 배포는 실행하지 않음.
