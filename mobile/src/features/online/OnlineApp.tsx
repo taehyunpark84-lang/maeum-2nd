@@ -47,6 +47,7 @@ import { publicationInput } from "../../services/publication";
 import PlaceCards from "../PlaceCards";
 import AuthScreen from "./AuthScreen";
 import OnlineChat from "./OnlineChat";
+import ArtworkDeleteButton from "./ArtworkDeleteButton";
 import ArtworkHistory from "./ArtworkHistory";
 import CommunityFeed from "./CommunityFeed";
 import Counseling from "./Counseling";
@@ -121,6 +122,16 @@ export default function OnlineApp() {
     ]);
     if (version !== epoch.current) return;
     setArtworks(nextArtworks);
+    setArt((current) =>
+      current && nextArtworks.some((item) => item.id === current.id)
+        ? current
+        : null,
+    );
+    setHistoryArt((current) =>
+      current && nextArtworks.some((item) => item.id === current.id)
+        ? current
+        : null,
+    );
     setJobs(nextJobs);
   }, []);
   const authenticate = useCallback(async () => {
@@ -275,6 +286,37 @@ export default function OnlineApp() {
       setMetrics(null);
     });
   }
+  async function deleteArtwork(id: string) {
+    // 삭제 이전에 시작한 갤러리 폴링이 늦게 도착해 작품을 복원하지 않게 합니다.
+    epoch.current++;
+    try {
+      await api(`/diaries/${encodeURIComponent(id)}`, "DELETE");
+    } catch (e) {
+      // 응답 유실 뒤 재시도했거나 다른 기기에서 이미 삭제했다면 완료 상태로 맞춥니다.
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
+    epoch.current++;
+    setArtworks((current) => current.filter((item) => item.id !== id));
+    setArt((current) => (current?.id === id ? null : current));
+    setHistoryArt((current) => (current?.id === id ? null : current));
+    setShareOpen(false);
+    setFeedVersion((value) => value + 1);
+    await refresh();
+  }
+  function confirmArtworkDelete(id: string) {
+    Alert.alert(
+      "작품을 삭제할까요?",
+      "채팅방의 그림·시·작품 설명, 갤러리와 피드의 해당 작품이 함께 삭제됩니다. 되돌릴 수 없습니다.",
+      [
+        { text: "취소", style: "cancel" },
+        {
+          text: "삭제",
+          style: "destructive",
+          onPress: () => void perform(() => deleteArtwork(id)),
+        },
+      ],
+    );
+  }
   const poemStyle = {
     fontFamily: fontsLoaded ? "PoemFont" : undefined,
     fontSize: 21,
@@ -345,6 +387,15 @@ export default function OnlineApp() {
           reviewing={reviewing}
           poemFont={fontsLoaded ? "PoemFont" : undefined}
           mock={account.ai_mode === "mock"}
+          onDeleteArtwork={deleteArtwork}
+          onHistoryCleared={(session) => {
+            epoch.current++;
+            setPreview(null);
+            setChat(session);
+            void refresh().catch(() =>
+              setError("보관함을 새로 불러오지 못했어요."),
+            );
+          }}
         />
       ) : (
         <SafeAreaView style={styles.screen}>
@@ -455,6 +506,10 @@ export default function OnlineApp() {
                   secondary
                   onPress={() => setHistoryArt(art)}
                 />
+                <ArtworkDeleteButton
+                  disabled={busy}
+                  onPress={() => confirmArtworkDelete(art.id)}
+                />
                 <Copy muted>
                   시는 사진에 합성하지 않습니다. 사진첩에는 그림만 저장됩니다.
                 </Copy>
@@ -543,7 +598,10 @@ export default function OnlineApp() {
                           key={item.id}
                           accessibilityRole="button"
                           accessibilityLabel={`${item.title} 작품 열기`}
-                          onPress={() => setArt(item)}
+                          onPress={() => {
+                            setShareOpen(false);
+                            setArt(item);
+                          }}
                           style={{ width: "46%", paddingVertical: 16 }}
                         >
                           <View
@@ -761,6 +819,7 @@ export default function OnlineApp() {
       {preview && (
         <Sheet
           title="그림으로 남길 마음"
+          avoidKeyboard
           onClose={() => {
             if (!busy) setPreview(null);
           }}

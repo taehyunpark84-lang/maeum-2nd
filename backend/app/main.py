@@ -23,10 +23,12 @@ from .config import AI_MODE, DATA, IMAGE_REQUESTS_PER_HOUR
 from .tuning import CHAT_TIMEOUT_SECONDS, SUMMARY_TRIGGER_CHARS, RECENT_MESSAGE_COUNT, SUMMARY_MAX_CHARS, MAX_JOB_ATTEMPTS
 from .discussions import router as discussion_router
 from .community import router as community_router
+from .data_actions import router as data_router, lock_account
 
 app = FastAPI(title='마음이 머무는 곳 API')
 app.include_router(discussion_router)
 app.include_router(community_router)
+app.include_router(data_router)
 UserId = Annotated[str, Depends(current_user)]
 
 class Credentials(BaseModel):
@@ -56,6 +58,13 @@ def owned(db, model, key, user):
     row = db.get(model, key)
     if not row or row.user_id != user:
         raise HTTPException(404, '기록을 찾을 수 없습니다.')
+    return row
+
+
+def writable_session(db, key, user):
+    row = owned(db, Conversation, key, user)
+    if row.history_cleared:
+        raise HTTPException(409, '삭제된 대화입니다. 공간을 다시 열어 새 대화를 시작해 주세요.')
     return row
 
 def message_json(row, place_id=None):
@@ -135,7 +144,7 @@ def new_session(body: SessionInput, user: UserId):
 def sessions(user: UserId):
     with Db() as db:
         return [{'id':r.id,'place_id':r.place_id,'created':r.created}
-            for r in db.scalars(select(Conversation).where(Conversation.user_id==user).order_by(Conversation.created.desc()))]
+            for r in db.scalars(select(Conversation).where(Conversation.user_id==user, Conversation.history_cleared.is_(False)).order_by(Conversation.created.desc()))]
 
 @app.get('/sessions/{session_id}/messages')
 def messages(session_id: str, user: UserId):
@@ -158,8 +167,9 @@ def deliver_artworks(session_id: str, user: UserId):
         return {'waiting':True}
     try:
         with Db() as db:
+            writable_session(db, session_id, user)
             works = db.execute(select(Diary, Job).join(Job, Diary.job_id == Job.id).where(
-                Diary.user_id == user, Job.user_id == user).order_by(Diary.created, Diary.id)).all()
+                Diary.user_id == user, Job.user_id == user, Job.approved_summary != '').order_by(Diary.created, Diary.id)).all()
             for work, job in works:
                 existing = db.scalar(message_query(user).where(
                     Message.request_id == work.job_id, Message.role == 'assistant'))
@@ -179,7 +189,7 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
     if not body.text.strip():
         raise HTTPException(422, '메시지를 입력해 주세요.')
     with Db() as db:
-        session = owned(db, Conversation, session_id, user)
+        session = writable_session(db, session_id, user)
         place = session.place_id
     owner = acquire_turn(user, CHAT_TIMEOUT_SECONDS + 30)
     if owner is None:
@@ -189,6 +199,7 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
         try:
             async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
                 with Db() as db:
+                    writable_session(db, session_id, user)
                     # 잠금을 획득한 뒤 중복을 확인하여 동시 재전송도 한 번만 저장합니다.
                     existing = db.scalar(select(Message).where(Message.session_id == session_id,
                         Message.request_id == body.request_id, Message.role == 'assistant'))
@@ -257,17 +268,26 @@ async def preview(session_id: str, user: UserId):
     limit(user, 'preview', 5)
     with Db() as db:
         owned(db, Conversation, session_id, user)
+    owner = acquire_turn(user, CHAT_TIMEOUT_SECONDS + 30)
+    if owner is None:
+        raise HTTPException(409, '대화나 기록 삭제가 진행 중입니다. 잠시 후 다시 시도해 주세요.')
     try:
-        story, through, source_after, source_end = await prepare_story(user, include_source=True)
-    except Exception:
-        raise HTTPException(502, '이번 작품의 이야기를 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.')
-    if not story:
-        raise HTTPException(422, '그림에 담고 싶은 이야기를 먼저 들려주세요.')
-    with Db() as db:
-        snapshot = ArtPreview(user_id=user, session_id=session_id, source_through=through, story=story, source_after=source_after, source_end=source_end)
-        db.add(snapshot)
-        db.commit()
-        return {'summary':story, 'preview_id':snapshot.id}
+        with Db() as db:
+            writable_session(db, session_id, user)
+        try:
+            async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
+                story, through, source_after, source_end = await prepare_story(user, include_source=True)
+        except Exception:
+            raise HTTPException(502, '이번 작품의 이야기를 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.')
+        if not story:
+            raise HTTPException(422, '그림에 담고 싶은 이야기를 먼저 들려주세요.')
+        with Db() as db:
+            snapshot = ArtPreview(user_id=user, session_id=session_id, source_through=through, story=story, source_after=source_after, source_end=source_end)
+            db.add(snapshot)
+            db.commit()
+            return {'summary':story, 'preview_id':snapshot.id}
+    finally:
+        release_turn(user, owner)
 
 @app.post('/jobs',status_code=202)
 def create_job(body: JobInput,user: UserId):
@@ -275,7 +295,8 @@ def create_job(body: JobInput,user: UserId):
     if not approved_story:
         raise HTTPException(422,'확인한 내용을 입력해 주세요.')
     with Db() as db:
-        owned(db,Conversation,body.session_id,user)
+        lock_account(db, user)
+        writable_session(db,body.session_id,user)
         old = db.scalar(select(Job).where(Job.user_id==user,Job.request_id==body.request_id))
         if old:
             return job_json(old)
@@ -308,13 +329,14 @@ def create_job(body: JobInput,user: UserId):
 @app.get('/jobs')
 def jobs(user: UserId):
     with Db() as db:
-        return [job_json(r) for r in db.scalars(select(Job).where(Job.user_id==user).order_by(Job.created.desc()).limit(20))]
+        return [job_json(r) for r in db.scalars(select(Job).where(Job.user_id==user, Job.status!='deleted', Job.approved_summary!='').order_by(Job.created.desc()).limit(20))]
 
 @app.post('/jobs/{job_id}/retry',status_code=202)
 def retry_job(job_id: str,user: UserId):
     with Db() as db:
+        lock_account(db, user)
         row = owned(db,Job,job_id,user)
-        if row.status != 'failed' or row.attempts>=MAX_JOB_ATTEMPTS:
+        if row.status != 'failed' or row.attempts>=MAX_JOB_ATTEMPTS or not row.approved_summary:
             raise HTTPException(409,'재시도할 수 없습니다. 새 그림일기를 요청해 주세요.')
         db.add(ActiveJob(user_id=user,job_id=row.id))
         row.status='queued'

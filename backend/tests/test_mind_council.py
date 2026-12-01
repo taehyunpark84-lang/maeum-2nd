@@ -17,6 +17,12 @@ def start():
 
 
 def reply(session, request_id=None):
+    if session.get('phase') == 'choose_panel':
+        chosen = client.post(f"/discussions/{session['id']}/panel", json={
+            'panel_id': mind_council.PANEL_IDS[session['completed_turns'] % 4],
+            'expected_revision': session['revision']})
+        assert chosen.status_code == 200, chosen.text
+        session = chosen.json()
     return client.post(f"/discussions/{session['id']}/reply", json={
         'request_id': request_id or uid(), 'expected_revision': session['revision']})
 
@@ -169,3 +175,41 @@ def test_debate_provider_instruction_requires_a_rebuttal_not_another_opinion(per
     assert '1차 의견을 다시 발표하는 단계가 절대 아니다' in payload['instructions']
     assert '그 패널의 이름을 부르며 직접 반박' in payload['instructions']
     assert payload['input'][-1]['role'] == 'developer'
+
+
+def test_bridge_waits_for_user_choice_and_keeps_selected_question_after_reload(person):
+    session = start()
+    url = f"/discussions/{session['id']}/panel"
+    assert client.post(url, json={'panel_id': 'joy', 'expected_revision': session['revision']}).status_code == 409
+    for _ in range(10):
+        session = reply(session).json()
+    assert session['phase'] == 'choose_panel' and session['selected_panel'] is None
+    assert len(session['messages']) == 10
+    assert client.post(f"/discussions/{session['id']}/reply", json={'request_id': uid(), 'expected_revision': session['revision']}).status_code == 409
+    assert client.post(url, json={'panel_id': 'invalid', 'expected_revision': session['revision']}).status_code == 422
+    body = {'panel_id': 'joy', 'expected_revision': session['revision']}
+    selected = client.post(url, json=body)
+    assert selected.status_code == 200
+    assert client.post(url, json=body).json() == selected.json()
+    assert client.post(url, json={**body, 'panel_id': 'anger'}).status_code == 409
+    restored = client.get('/discussions/current').json()
+    assert restored['phase'] == 'question' and restored['selected_panel'] == 'joy'
+    asked = reply(restored).json()
+    assert asked['messages'][-1]['speaker'] == 'joy'
+    assert asked['messages'][-1]['phase'] == 'question'
+    assert asked['phase'] == 'awaiting_user'
+    next_round = send(asked)
+    assert next_round['selected_panel'] is None
+
+
+def test_concurrent_panel_choices_commit_only_one_selection(person):
+    session = start()
+    for _ in range(10): session = reply(session).json()
+    def choose(panel):
+        return client.post(f"/discussions/{session['id']}/panel", json={'panel_id': panel, 'expected_revision': session['revision']})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(choose, ['anger', 'joy']))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    current = client.get('/discussions/current').json()
+    assert current['revision'] == session['revision'] + 1
+    assert len(current['messages']) == len(session['messages'])

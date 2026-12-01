@@ -21,7 +21,7 @@ def recent_items(rows, origins, max_chars=24000):
 async def prepare_story(user, include_source=False):
     with Db() as db:
         completed = select(Job).join(Diary, Diary.job_id == Job.id).where(
-            Job.user_id == user, Diary.user_id == user, Job.status == 'completed')
+            Job.user_id == user, Diary.user_id == user, Job.status == 'completed', Job.approved_summary != '')
         last = db.scalar(completed.order_by(Job.created.desc(), Job.id.desc()).limit(1))
         # 오래된 실패 작업을 나중에 재시도해도 체크포인트가 뒤로 가지 않습니다.
         through = db.scalar(select(func.max(Job.source_through)).join(Diary, Diary.job_id == Job.id).where(

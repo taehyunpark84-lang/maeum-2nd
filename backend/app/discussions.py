@@ -2,7 +2,7 @@
 import asyncio
 import json
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update
@@ -47,6 +47,11 @@ class ReplyInput(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class PanelInput(BaseModel):
+    panel_id: Literal['sadness', 'anxiety', 'anger', 'joy']
+    expected_revision: int = Field(ge=0)
+
+
 class SettingsInput(BaseModel):
     show_history: bool
     reminder_enabled: bool | None = None
@@ -81,7 +86,7 @@ def session_json(db, row):
             'revision':row.revision, 'state':row.state}
     if row.protocol_version == 2:
         result['messages'] = mind_council.annotate_messages(result['messages'])
-        result.update(protocol_version=2, phase=mind_council.step(row)[1])
+        result.update(protocol_version=2, phase=mind_council.step(row)[1], selected_panel=row.selected_panel)
     return result
 
 
@@ -221,12 +226,34 @@ def add_message(session_id: str, body: MessageInput, user: UserId):
         limit(user, 'discussion-message', 60, db=db)
         if row.protocol_version == 2:
             row.next_speaker_index = 0
+            row.selected_panel = None
             row.reply_lease_id = None
             row.reply_lease_until = 0
         row.revision += 1
         row.updated = time.time()
         db.add(DiscussionMessage(session_id=row.id, request_id=body.request_id,
             sequence=row.revision, speaker='user', text=body.text, turn=row.completed_turns + 1))
+        result = session_json(db, row)
+        db.commit()
+        return result
+
+
+@router.post('/{session_id}/panel')
+def select_panel(session_id: str, body: PanelInput, user: UserId):
+    with Db() as db:
+        lock_account(db, user)
+        row = owned(db, session_id, user)
+        require_active(row)
+        if row.protocol_version != 2 or row.next_speaker_index != 10:
+            raise HTTPException(409, '사회자 브리지 뒤에 대표 패널을 선택할 수 있어요.')
+        # 선택 응답이 유실된 재전송은 같은 선택만 돌려줍니다. 다른 장치의 변경은 덮지 않습니다.
+        if row.selected_panel == body.panel_id and row.revision == body.expected_revision + 1:
+            return session_json(db, row)
+        if row.revision != body.expected_revision or row.selected_panel is not None:
+            raise HTTPException(409, '선택 상태가 변경되었습니다. 대화를 새로 불러와 주세요.')
+        row.selected_panel = body.panel_id
+        row.revision += 1
+        row.updated = time.time()
         result = session_json(db, row)
         db.commit()
         return result
@@ -246,6 +273,8 @@ async def reply(session_id: str, body: ReplyInput, user: UserId, request: Reques
         require_active(row)
         if row.protocol_version == 2 and row.next_speaker_index >= mind_council.STEPS:
             raise HTTPException(409, '사용자의 답변을 기다리고 있어요.')
+        if row.protocol_version == 2 and mind_council.step(row)[1] == 'choose_panel':
+            raise HTTPException(409, '다음 질문을 맡을 대표 패널을 먼저 선택해 주세요.')
         if row.revision != body.expected_revision:
             raise HTTPException(409, '새 의견이나 발언이 있습니다. 대화를 새로 불러와 주세요.')
         if row.reply_lease_id and row.reply_lease_until > time.time():

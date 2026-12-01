@@ -44,6 +44,10 @@ async function start(controller: DiscussionController) {
   );
   assert.equal(await controller.confirm(), true);
   await settled(controller);
+  if (controller.getSnapshot().session?.phase === "choose_panel") {
+    assert.equal(await controller.selectPanel("sadness"), true);
+    await settled(controller);
+  }
 }
 
 test("council runs through moderator, four opinions, debate, bridge, question and waits for input", async () => {
@@ -69,6 +73,8 @@ test("council runs through moderator, four opinions, debate, bridge, question an
   assert.equal(reopened.getSnapshot().running, false);
   assert.equal(await reopened.send("내 마음을 먼저 알아줬으면 좋겠어."), true);
   await settled(reopened);
+  assert.equal(await reopened.selectPanel("anxiety"), true);
+  await settled(reopened);
   assert.equal(
     reopened.getSnapshot().session?.messages.at(-1)?.speaker,
     "anxiety",
@@ -85,6 +91,64 @@ test("council runs through moderator, four opinions, debate, bridge, question an
     COUNCIL_STEPS * 2 + 1,
   );
   reopened.dispose();
+});
+
+test("bridge pauses without automatic selection, persists across reopen, and only chosen panel asks", async () => {
+  const { service, storage } = fixture();
+  const controller = new DiscussionController(service, 0);
+  await controller.reload();
+  await controller.prepare("질문할 패널을 직접 고르고 싶어.");
+  await controller.confirm();
+  await settled(controller);
+  const waiting = controller.getSnapshot().session!;
+  assert.equal(waiting.phase, "choose_panel");
+  assert.equal(waiting.messages.length, 10);
+  assert.equal(controller.getSnapshot().canAnswer, false);
+  assert.equal(await controller.send("선택 전 답변"), false);
+  await controller.resume();
+  assert.deepEqual(controller.getSnapshot().session, waiting);
+  controller.dispose();
+  const reopened = new DiscussionController(
+    createLocalDiscussionService(storage, { protocolVersion: 2, delayMs: 0 }),
+    0,
+  );
+  await reopened.reload();
+  await settled(reopened);
+  assert.equal(reopened.getSnapshot().session?.phase, "choose_panel");
+  assert.equal(await reopened.selectPanel("joy"), true);
+  await settled(reopened);
+  assert.equal(reopened.getSnapshot().session?.messages.at(-1)?.speaker, "joy");
+  assert.equal(reopened.getSnapshot().session?.phase, "awaiting_user");
+  assert.equal(reopened.getSnapshot().canAnswer, true);
+  assert.equal(await reopened.selectPanel("anger"), false);
+  reopened.dispose();
+});
+
+test("local panel selection is idempotent and conflicting/stale choices cannot overwrite", async () => {
+  const { service } = fixture();
+  let session = await service.confirm(
+    (await service.prepare("선택 경합", "choose-prepare-001")).id,
+  );
+  for (let index = 0; index < 10; index++)
+    session = await service.reply(
+      session.id,
+      session.revision,
+      `choose-reply-${index}`,
+    );
+  const chosen = await service.selectPanel(
+    session.id,
+    "anger",
+    session.revision,
+  );
+  assert.deepEqual(
+    await service.selectPanel(session.id, "anger", session.revision),
+    chosen,
+  );
+  await assert.rejects(
+    service.selectPanel(session.id, "joy", session.revision),
+    /변경/,
+  );
+  assert.equal((await service.get(session.id)).selected_panel, "anger");
 });
 
 test("returning mid-cycle resumes remaining speakers without a continue button or duplicate replies", async () => {
@@ -105,6 +169,8 @@ test("returning mid-cycle resumes remaining speakers without a continue button o
     0,
   );
   await reopened.reload();
+  await settled(reopened);
+  assert.equal(await reopened.selectPanel("joy"), true);
   await settled(reopened);
   const messages = reopened.getSnapshot().session!.messages;
   assert.equal(messages.length, COUNCIL_STEPS);
@@ -142,6 +208,8 @@ test("reminder toggle persists, invalidates an in-flight generation and affects 
   while (!pending) await new Promise((resolve) => setTimeout(resolve, 1));
   assert.equal(await controller.saveReminder(false), true);
   release();
+  await settled(controller);
+  assert.equal(await controller.selectPanel("sadness"), true);
   await settled(controller);
   assert.equal(flags[0], true);
   assert.equal(flags.at(-1), false);
@@ -249,6 +317,8 @@ test("two rounds each contain exactly one opinion block and one debate block bef
   );
   await controller.send("내 마음을 더 알아주길 바라.");
   await settled(controller);
+  assert.equal(await controller.selectPanel("anger"), true);
+  await settled(controller);
   const messages = controller.getSnapshot().session!.messages;
   // Old persisted messages without phase metadata get the same visual grouping.
   const oldMessages = messages.map(({ phase: _phase, ...message }) => message);
@@ -290,6 +360,8 @@ test("offline service also rejects input before the representative question", as
       service.send(session.id, "아직 입력 불가", `blocked-${index}-request`),
       /대표 패널의 질문/,
     );
+    if (session.phase === "choose_panel")
+      session = await service.selectPanel(session.id, "joy", session.revision);
     session = await service.reply(
       session.id,
       session.revision,

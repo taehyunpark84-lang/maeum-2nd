@@ -25,6 +25,9 @@ function session(value: unknown): DiscussionSession {
     !Array.isArray(data.bots) ||
     data.bots.length !== ids.length ||
     (modern && data.phase !== councilStep(data).phase) ||
+    (modern &&
+      data.selected_panel != null &&
+      !PANEL_IDS.includes(data.selected_panel)) ||
     !data.bots.every(
       (bot, i) =>
         bot?.id === ids[i] &&
@@ -203,6 +206,18 @@ export function createNetworkDiscussionService(
           `/${encodeURIComponent(id)}/messages`,
           "POST",
           { text, request_id: requestId },
+          signal,
+        ),
+      ),
+    selectPanel: async (id, panel, revision, signal) =>
+      session(
+        await request(
+          `/${encodeURIComponent(id)}/panel`,
+          "POST",
+          {
+            panel_id: panel,
+            expected_revision: revision,
+          },
           signal,
         ),
       ),

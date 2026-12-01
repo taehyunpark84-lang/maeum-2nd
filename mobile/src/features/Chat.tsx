@@ -21,6 +21,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { places, audioSources } from "../config/assets";
+import { chatBackgrounds } from "../config/chatBackgrounds";
 import { Button, Copy, IconButton, Sheet, styles } from "../components/ui";
 import { Sound } from "../components/Sound";
 import { AmbientGlow, type GlowStatus } from "../components/AmbientGlow";
@@ -132,7 +133,10 @@ export default function Chat({
     }
   }
   return (
-    <ImageBackground source={p.background} style={styles.screen}>
+    <ImageBackground
+      source={chatBackgrounds[session.placeId]}
+      style={styles.screen}
+    >
       <AmbientGlow
         key={session.placeId}
         placeId={session.placeId}

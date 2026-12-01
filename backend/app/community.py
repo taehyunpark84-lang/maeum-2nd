@@ -4,7 +4,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, update
 from sqlalchemy.exc import IntegrityError
 from .db import Db, User, Diary, SharedPost, PostReaction, PostComment
 from .security import current_user
@@ -88,6 +88,8 @@ def create_community_post(body: SharePostInput, user: UserId):
     if not title:
         raise HTTPException(422, '제목을 입력해 주세요.')
     with Db() as db:
+        # 작품 삭제와 같은 잠금 순서로 공유/삭제 경합을 직렬화합니다.
+        db.execute(update(User).where(User.id == user).values(nickname=User.nickname))
         artwork = db.scalar(select(Diary).where(Diary.id == body.diary_id, Diary.user_id == user).with_for_update())
         if not artwork:
             raise HTTPException(404, '기록을 찾을 수 없습니다.')
@@ -105,12 +107,13 @@ def create_community_post(body: SharePostInput, user: UserId):
         )
         db.add(row)
         try:
+            db.flush()
+            result = community_post_json(db, [row], user)[0]
             db.commit()
         except IntegrityError:
             db.rollback()
             raise HTTPException(409, '이미 공유한 작품입니다.') from None
-        db.refresh(row)
-        return community_post_json(db, [row], user)[0]
+        return result
 
 @router.get('/posts/{post_id}/image')
 def community_post_image(post_id: str, user: UserId):

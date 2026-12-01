@@ -1,0 +1,123 @@
+{
+  "version": "photoreal-v1",
+  "date": "2026-12-01",
+  "tool": "built-in image_gen",
+  "originals_preserved": true,
+  "applied_to": "API/local chat, login and space introduction/selection backgrounds",
+  "assets": [
+    {
+      "place": "cafe",
+      "original": {
+        "path": "mobile/assets/backgrounds/cafe.png",
+        "width": 941,
+        "height": 1672,
+        "mode": "RGB",
+        "bytes": 2525797,
+        "sha256": "b2050a70b4f26befb62ba20400b927ebc0ed5cc9b18225ddfe4f8e9eca873559"
+      },
+      "generated": {
+        "path": "mobile/assets/backgrounds/photoreal-v1/cafe.png",
+        "width": 941,
+        "height": 1671,
+        "mode": "RGB",
+        "bytes": 2818713,
+        "sha256": "fd3b06ab0383448293afb2afc56fbe908ac3a762a6542a9695d5c0517c0ae5ed"
+      }
+    },
+    {
+      "place": "cathedral",
+      "original": {
+        "path": "mobile/assets/backgrounds/cathedral.png",
+        "width": 1086,
+        "height": 1448,
+        "mode": "RGB",
+        "bytes": 2595573,
+        "sha256": "4a3e2fd0e372f00cc016f2aa2a944d32d1b416be56e76ee47412501464a212b7"
+      },
+      "generated": {
+        "path": "mobile/assets/backgrounds/photoreal-v1/cathedral.png",
+        "width": 1086,
+        "height": 1448,
+        "mode": "RGB",
+        "bytes": 2753401,
+        "sha256": "af36abf87a3117cff7cb03a66dc8d55bd330e8adbffafcc44dbb4a7b16c444fe"
+      }
+    },
+    {
+      "place": "forest",
+      "original": {
+        "path": "mobile/assets/backgrounds/forest.png",
+        "width": 941,
+        "height": 1672,
+        "mode": "RGB",
+        "bytes": 3825636,
+        "sha256": "b4fb5237931c3a7133130bc8ec84b1fed3b201c2eabf3e63b6f3c4f472136c33"
+      },
+      "generated": {
+        "path": "mobile/assets/backgrounds/photoreal-v1/forest.png",
+        "width": 941,
+        "height": 1672,
+        "mode": "RGB",
+        "bytes": 3774368,
+        "sha256": "203f9f5c13d42cb1b2f9275a76188827191dfd6c95400288bef1c9076185d88d"
+      }
+    },
+    {
+      "place": "garden",
+      "original": {
+        "path": "mobile/assets/backgrounds/garden.png",
+        "width": 1086,
+        "height": 1448,
+        "mode": "RGB",
+        "bytes": 3177562,
+        "sha256": "e4ad2a820dbbb4d48aab3786f37aa11706085f67f51b8b08b29ba71ee3119ad2"
+      },
+      "generated": {
+        "path": "mobile/assets/backgrounds/photoreal-v1/garden.png",
+        "width": 1086,
+        "height": 1448,
+        "mode": "RGB",
+        "bytes": 3460957,
+        "sha256": "5bd42026fe0bd9c24c760c9fd843b7d3fa940b739d6d8420e2a1eb7f89db6f46"
+      }
+    },
+    {
+      "place": "ocean",
+      "original": {
+        "path": "mobile/assets/backgrounds/ocean.png",
+        "width": 941,
+        "height": 1672,
+        "mode": "RGB",
+        "bytes": 2962576,
+        "sha256": "e36faa161ad73fca193589067db7532fa1a7c096f2936852ccbebbb6c97c348e"
+      },
+      "generated": {
+        "path": "mobile/assets/backgrounds/photoreal-v1/ocean.png",
+        "width": 941,
+        "height": 1672,
+        "mode": "RGB",
+        "bytes": 3247411,
+        "sha256": "c6055440b28010b2360567ff97be7a6489e1074897220261634ad4827269b356"
+      }
+    },
+    {
+      "place": "temple",
+      "original": {
+        "path": "mobile/assets/backgrounds/temple.png",
+        "width": 940,
+        "height": 1673,
+        "mode": "RGB",
+        "bytes": 3117223,
+        "sha256": "2e206ffdfa456862851d680cfcfa6929550a0386e5e7de975ac87ef95065b823"
+      },
+      "generated": {
+        "path": "mobile/assets/backgrounds/photoreal-v1/temple.png",
+        "width": 940,
+        "height": 1673,
+        "mode": "RGB",
+        "bytes": 3462244,
+        "sha256": "dfa101bc164eb6a419b4e10371bada82072813c7340bf92982b41ee8165b50e6"
+      }
+    }
+  ]
+}

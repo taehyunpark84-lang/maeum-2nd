@@ -29,6 +29,7 @@ import {
 } from "../components/ui";
 import { Sound } from "../components/Sound";
 import { places, diaryArt, audioSources } from "../config/assets";
+import { chatBackgrounds } from "../config/chatBackgrounds";
 import { useAudioController } from "../components/AmbientAudioProvider";
 import { useStore } from "../storage/store";
 import { initialState } from "../storage/model";
@@ -149,7 +150,7 @@ export default function App() {
         style={styles.screen}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <ImageBackground source={places.forest.background} style={{ flex: 1 }}>
+        <ImageBackground source={chatBackgrounds.forest} style={{ flex: 1 }}>
           <LinearGradient
             colors={["transparent", "#14201999"]}
             style={{ flex: 1, justifyContent: "flex-end" }}
@@ -585,7 +586,7 @@ export default function App() {
           {modal.type === "intro" && (
             <>
               <Image
-                source={p.background}
+                source={chatBackgrounds[placeId]}
                 style={{ width: "100%", height: 220, borderRadius: 20 }}
               />
               <View style={styles.row}>

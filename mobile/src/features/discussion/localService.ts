@@ -107,6 +107,14 @@ function isSession(value: unknown): value is DiscussionSession {
   const modern = object(value) && value.protocol_version === 2;
   const ids = modern ? PANEL_IDS : BOT_IDS;
   if (
+    modern &&
+    value.selected_panel != null &&
+    !PANEL_IDS.includes(
+      value.selected_panel as DiscussionSession["selected_panel"] & string,
+    )
+  )
+    return false;
+  if (
     !object(value) ||
     !shortString(value.id, 100) ||
     !shortString(value.topic) ||
@@ -160,6 +168,8 @@ function isSession(value: unknown): value is DiscussionSession {
       councilStep({
         next_speaker_index: value.next_speaker_index,
         completed_turns: value.completed_turns,
+        selected_panel:
+          value.selected_panel as DiscussionSession["selected_panel"],
       }).phase
     );
   return (
@@ -178,6 +188,18 @@ function parse(raw: string | null): Document {
       requests: {},
     };
   const data: unknown = JSON.parse(raw);
+  // 선택 기능 이전의 질문 직전 기록만 선택 대기로 옮깁니다. 저장된 발언은 보존합니다.
+  if (object(data) && Array.isArray(data.sessions)) {
+    for (const item of data.sessions) {
+      if (
+        object(item) &&
+        item.protocol_version === 2 &&
+        item.next_speaker_index === 10 &&
+        item.selected_panel === undefined
+      )
+        item.phase = "choose_panel";
+    }
+  }
   if (
     !object(data) ||
     data.version !== 1 ||
@@ -565,6 +587,7 @@ export function createLocalDiscussionService(
               "대표 패널의 질문이 끝난 뒤에 답변할 수 있어요.",
             );
           session.next_speaker_index = 0;
+          session.selected_panel = null;
           session.phase = "opening";
         }
         session.messages.push({
@@ -576,6 +599,34 @@ export function createLocalDiscussionService(
         });
         session.revision++;
         document.requests[`send:${requestId}`] = { sessionId, signature };
+        return session;
+      }, signal);
+    },
+    selectPanel(sessionId, panel, revision, signal) {
+      return mutate((document) => {
+        const session = sessionIn(document, sessionId, true);
+        if (
+          session.protocol_version !== 2 ||
+          session.next_speaker_index !== 10 ||
+          !PANEL_IDS.includes(panel)
+        )
+          throw new LocalDiscussionError(
+            409,
+            "사회자 브리지 뒤에 패널을 선택해 주세요.",
+          );
+        if (
+          session.selected_panel === panel &&
+          session.revision === revision + 1
+        )
+          return session;
+        if (session.revision !== revision || session.selected_panel != null)
+          throw new LocalDiscussionError(
+            409,
+            "선택 상태가 변경됐어요. 새로 불러와 주세요.",
+          );
+        session.selected_panel = panel;
+        session.revision++;
+        session.phase = "question";
         return session;
       }, signal);
     },
@@ -593,9 +644,14 @@ export function createLocalDiscussionService(
         );
       if (
         snapshot.protocol_version === 2 &&
-        councilStep(snapshot).phase === "awaiting_user"
+        ["awaiting_user", "choose_panel"].includes(councilStep(snapshot).phase)
       )
-        throw new LocalDiscussionError(409, "사용자의 답변을 기다리고 있어요.");
+        throw new LocalDiscussionError(
+          409,
+          snapshot.phase === "choose_panel"
+            ? "다음 질문을 맡을 패널을 선택해 주세요."
+            : "사용자의 답변을 기다리고 있어요.",
+        );
       const text =
         snapshot.protocol_version === 2
           ? councilDemoReply(snapshot)

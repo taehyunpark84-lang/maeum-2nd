@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Image,
   ImageBackground,
@@ -9,6 +10,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { places } from "../config/assets";
+import { chatBackgrounds } from "../config/chatBackgrounds";
 import { colors } from "../components/ui";
 import type { PlaceId } from "../types";
 
@@ -19,8 +21,20 @@ export default function PlaceCards({
   selectedId: PlaceId;
   onSelect: (id: PlaceId) => void;
 }) {
+  const [landscapeHeight, setLandscapeHeight] = useState(220);
+
   return (
-    <View style={local.grid}>
+    <View
+      style={local.grid}
+      onLayout={({ nativeEvent: { layout } }) => {
+        if (!Number.isFinite(layout.width) || layout.width <= 0) return;
+        const imageWidth = Math.max(
+          0,
+          layout.width - local.card.borderWidth * 2,
+        );
+        setLandscapeHeight(Math.min(imageWidth / 1.85, 220));
+      }}
+    >
       {(Object.keys(places) as PlaceId[]).map((id) => {
         const place = places[id];
         const selected = id === selectedId;
@@ -41,7 +55,11 @@ export default function PlaceCards({
               },
             ]}
           >
-            <ImageBackground source={place.background} style={local.landscape}>
+            <ImageBackground
+              source={chatBackgrounds[id]}
+              resizeMode="cover"
+              style={[local.landscape, { height: landscapeHeight }]}
+            >
               <LinearGradient
                 colors={["transparent", "#172318B8"]}
                 style={local.gradient}
@@ -88,8 +106,8 @@ const local = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: colors.panel,
   },
-  // 풍경은 넓게, 이미지 높이는 최대 220dp로 제한합니다.
-  landscape: { width: "100%", aspectRatio: 1.85, maxHeight: 220 },
+  // 실제 카드 폭으로 높이만 계산해, 높이 제한이 이미지 폭을 줄이지 않게 합니다.
+  landscape: { width: "100%" },
   gradient: { flex: 1, justifyContent: "flex-end", padding: 12 },
   name: { color: "#fff", fontSize: 19, fontWeight: "700" },
   check: {
