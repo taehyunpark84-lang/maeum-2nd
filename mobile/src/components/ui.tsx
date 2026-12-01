@@ -1,6 +1,8 @@
 import React from "react";
 import {
   Modal,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -139,14 +141,20 @@ export function Sheet({
   children,
   onClose,
   footer,
+  avoidKeyboard = false,
 }: React.PropsWithChildren<{
   title: string;
   onClose: () => void;
   footer?: React.ReactNode;
+  avoidKeyboard?: boolean;
 }>) {
   return (
     <Modal transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.shade}>
+      <KeyboardAvoidingView
+        enabled={avoidKeyboard}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.shade}
+      >
         <SafeAreaView edges={["bottom", "top"]} style={styles.sheet}>
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -174,7 +182,7 @@ export function Sheet({
             </View>
           )}
         </SafeAreaView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

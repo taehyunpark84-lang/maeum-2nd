@@ -48,6 +48,7 @@ class Conversation(Base):
     summary: Mapped[str] = mapped_column(Text, default='')
     summary_through: Mapped[int] = mapped_column(Integer, default=0)
     created: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
+    history_cleared: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
 
 class Message(Base):
     __tablename__ = 'messages'
@@ -188,6 +189,7 @@ class DiscussionSession(Base):
     topic: Mapped[str] = mapped_column(Text)
     bots: Mapped[str] = mapped_column(Text)
     protocol_version: Mapped[int] = mapped_column(Integer, default=1, server_default='1')
+    selected_panel: Mapped[str | None] = mapped_column(String(16), nullable=True)
     state: Mapped[str] = mapped_column(String(10), default='draft')
     next_speaker_index: Mapped[int] = mapped_column(Integer, default=0)
     completed_turns: Mapped[int] = mapped_column(Integer, default=0)

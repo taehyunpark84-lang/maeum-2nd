@@ -2,6 +2,7 @@ import type {
   DiscussionMessage,
   DiscussionService,
   DiscussionSession,
+  PanelId,
 } from "./types";
 import { canAnswerCouncil } from "./council";
 
@@ -17,7 +18,7 @@ export type DiscussionState = {
   canAnswer: boolean;
   running: boolean;
   waiting: boolean;
-  busy: "load" | "prepare" | "confirm" | "send" | "settings" | null;
+  busy: "load" | "prepare" | "confirm" | "send" | "settings" | "panel" | null;
 };
 
 export function discussionRequestId() {
@@ -147,7 +148,7 @@ export class DiscussionController {
       });
       if (
         session?.protocol_version === 2 &&
-        session.phase !== "awaiting_user"
+        !["awaiting_user", "choose_panel"].includes(session.phase ?? "")
       ) {
         this.patch({ busy: null });
         void this.resume();
@@ -245,7 +246,8 @@ export class DiscussionController {
       this.snapshot.running ||
       !initial ||
       initial.state !== "active" ||
-      (initial.protocol_version === 2 && initial.phase === "awaiting_user")
+      (initial.protocol_version === 2 &&
+        ["awaiting_user", "choose_panel"].includes(initial.phase ?? ""))
     )
       return;
     const version = ++this.playbackVersion;
@@ -267,7 +269,8 @@ export class DiscussionController {
       while (
         current.state === "active" &&
         !(
-          current.protocol_version === 2 && current.phase === "awaiting_user"
+          current.protocol_version === 2 &&
+          ["awaiting_user", "choose_panel"].includes(current.phase ?? "")
         ) &&
         current.completed_turns < target &&
         valid()
@@ -323,6 +326,38 @@ export class DiscussionController {
         );
     } finally {
       if (valid()) this.patch({ running: false, waiting: false });
+    }
+  };
+  selectPanel = async (panel: PanelId) => {
+    const current = this.snapshot.session;
+    if (
+      !current ||
+      current.phase !== "choose_panel" ||
+      current.state !== "active" ||
+      this.snapshot.busy ||
+      this.snapshot.running
+    )
+      return false;
+    const op = this.begin("panel");
+    try {
+      const updated = await this.service.selectPanel(
+        current.id,
+        panel,
+        current.revision,
+        op.controller.signal,
+      );
+      if (!op.valid()) return false;
+      this.accept(updated);
+      this.patch({ busy: null });
+      void this.resume();
+      return true;
+    } catch (error) {
+      if (op.valid())
+        this.fail(error, "패널을 선택하지 못했어요. 다시 선택해 주세요.");
+      return false;
+    } finally {
+      if (op.valid() && this.snapshot.busy === "panel")
+        this.patch({ busy: null });
     }
   };
   send = async (text: string) => {
@@ -405,7 +440,10 @@ export class DiscussionController {
         busy: null,
       });
       const current = this.snapshot.session;
-      if (current?.protocol_version === 2 && current.phase !== "awaiting_user")
+      if (
+        current?.protocol_version === 2 &&
+        !["awaiting_user", "choose_panel"].includes(current.phase ?? "")
+      )
         void this.resume();
       return true;
     } catch (error) {

@@ -36,6 +36,7 @@ export function useDiscussion(service: DiscussionService) {
     send: controller.send,
     saveHistory: controller.saveHistory,
     saveReminder: controller.saveReminder,
+    selectPanel: controller.selectPanel,
     reload: controller.reload,
   };
 }

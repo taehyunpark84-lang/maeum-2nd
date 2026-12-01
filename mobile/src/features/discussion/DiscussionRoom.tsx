@@ -75,6 +75,7 @@ export default function DiscussionRoom({
   const cardSize = Math.min(140, Math.max(96, (width - 76) / 2));
   const welcome = newAgenda || !session || session.protocol_version !== 2;
   const awaitingUser = session?.phase === "awaiting_user";
+  const choosingPanel = session?.phase === "choose_panel";
 
   if (session && session.protocol_version !== 2 && showLegacy && !newAgenda) {
     return (
@@ -404,6 +405,51 @@ export default function DiscussionRoom({
                 </Pressable>
               )}
               <View style={s.composerPanel}>
+                {choosingPanel && (
+                  <View style={{ gap: 10 }}>
+                    <Text style={s.waitHint}>
+                      다음 질문을 맡길 패널을 골라줘.
+                    </Text>
+                    <View
+                      style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
+                    >
+                      {PANELS.map((panel) => (
+                        <Pressable
+                          key={panel.id}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${panel.name}에게 질문 맡기기`}
+                          accessibilityState={{ disabled: !!busy || running }}
+                          disabled={!!busy || running}
+                          onPress={() =>
+                            void discussion.selectPanel(panel.id as PanelId)
+                          }
+                          style={{
+                            flexBasis: "46%",
+                            flexGrow: 1,
+                            borderRadius: 16,
+                            backgroundColor: "#FFFCF7",
+                            padding: 12,
+                            minHeight: 52,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 8,
+                            opacity: busy || running ? 0.5 : 1,
+                          }}
+                        >
+                          <CouncilAvatar id={panel.id as PanelId} size={32} />
+                          <Text
+                            style={{
+                              color: tones[panel.id],
+                              fontWeight: "600",
+                            }}
+                          >
+                            {panel.name} · {panel.position}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                )}
                 {awaitingUser && (
                   <Text style={s.waitHint}>
                     네 이야기를 기다리고 있어. 편할 때 답해 줘.

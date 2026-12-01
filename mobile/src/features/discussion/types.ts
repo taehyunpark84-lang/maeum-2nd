@@ -26,12 +26,14 @@ export type DiscussionSession = {
   revision: number;
   state: "draft" | "active" | "ended";
   protocol_version?: 1 | 2;
+  selected_panel?: PanelId | null;
   phase?:
     | "opening"
     | "first_opinion"
     | "debate"
     | "bridge"
     | "question"
+    | "choose_panel"
     | "awaiting_user";
 };
 export type DiscussionSettings = {
@@ -60,6 +62,12 @@ export interface DiscussionService {
     id: string,
     revision: number,
     requestId: string,
+    signal?: AbortSignal,
+  ): Promise<DiscussionSession>;
+  selectPanel(
+    id: string,
+    panel: PanelId,
+    revision: number,
     signal?: AbortSignal,
   ): Promise<DiscussionSession>;
 }

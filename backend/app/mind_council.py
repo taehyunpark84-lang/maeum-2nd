@@ -54,7 +54,8 @@ def step(session):
     if cursor == 9:
         return 'moderator', 'bridge'
     if cursor == 10:
-        return PANEL_IDS[session.completed_turns % 4], 'question'
+        selected = getattr(session, 'selected_panel', None)
+        return (selected, 'question') if selected in PANEL_IDS else ('user', 'choose_panel')
     return 'user', 'awaiting_user'
 
 
@@ -78,7 +79,9 @@ def annotate_messages(messages):
             cursor = 0
         else:
             speaker, phase = step(SimpleNamespace(next_speaker_index=cursor, completed_turns=current_turn - 1))
-            if speaker == message['speaker']:
+            if speaker == message['speaker'] or (cursor == 10 and message['speaker'] in PANEL_IDS):
+                if cursor == 10:
+                    phase = 'question'
                 value['phase'] = phase
             cursor += 1
         result.append(value)
@@ -91,11 +94,11 @@ def request_payload(session, history, reminder_enabled):
         raise ValueError('사용자의 답변을 기다리는 중입니다.')
     instructions = SAFETY + '\n'
     if speaker == 'moderator':
-        representative = NAMES[session.completed_turns % 4]
         instructions += f'''너는 마음속 회의의 사회자다. 따뜻하고 재치 있는 반말로 진행한다.
 결론이나 합의를 강요하거나 패널의 대사를 대신 쓰지 않는다. 현재 단계는 {turn_type}이다.
 opening: 최초 안건 또는 최신 사용자 답변에 맞춰 2~3문장으로 회의를 열거나 다음 라운드를 잇는다.
-bridge: 앞선 입장 차이를 1~2문장으로 짚고 이번 대표 질문자 {representative}에게 연결한다.
+bridge: 앞선 입장 차이를 1~2문장으로 짚고, 다음 질문을 맡을 패널을 사용자가 고르도록 짧게 안내한다.
+대표 패널을 대신 정하거나 특정 패널을 추천·지명하지 않는다.
 사회자는 질문하지 않는다. 사용자에게 묻는 질문은 이어지는 대표 패널 한 명만 한다.
 자기 이름·제목·JSON 없이 발언만 출력한다.'''
     else:
@@ -141,7 +144,7 @@ async def next_reply(user, session, history, reminder_enabled):
         latest = next((m['text'] for m in reversed(history) if m['speaker'] == 'user'), session.topic)
         if speaker == 'moderator':
             return '[시연] ' + ('네 마음속 네 명이 모였어. 각자의 목소리를 들어보자.' if turn_type == 'opening'
-                              else f'아직 마음의 결이 서로 다르네. 이번에는 {NAMES[session.completed_turns % 4]}이 묻고 싶대.')
+                              else '아직 마음의 결이 서로 다르네. 다음 질문을 맡길 패널을 골라줘.')
         index = PANEL_IDS.index(speaker)
         if turn_type == 'question':
             return '[시연] ' + ('그 일에서 가장 속상했던 마음은 뭐야?', '그 걱정이 얼마나 오래 이어지고 있어?',

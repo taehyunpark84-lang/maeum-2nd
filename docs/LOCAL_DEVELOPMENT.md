@@ -1,3 +1,5 @@
+> **2026-11-30 현재 추가 수정 환경:** `C:\dev\maeum-development` / `codex/local-development`. 실행 방법은 [최신 로컬 개발 안내](LOCAL_DEVELOPMENT_2026_11_30.md)를 따르세요. 아래는 이전 개발 워크트리의 기록입니다.
+
 # 개발 worktree 로컬 실행
 
 2026-11-27 기준. 이 문서는 `codex/development`의 로컬 실행 안내입니다. 기존 클라우드 앱·VM·DB·배포 설정을 변경하지 않습니다.

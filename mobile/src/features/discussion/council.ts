@@ -29,16 +29,21 @@ export function annotateCouncilMessages(
       cursor = 0;
       return { ...message, phase: "user" };
     }
+    const index = cursor++;
     const step = councilStep({
-      next_speaker_index: cursor++,
+      next_speaker_index: index,
       completed_turns: turn - 1,
     });
     return {
       ...message,
       phase:
-        step.speaker === message.speaker && step.phase !== "awaiting_user"
-          ? step.phase
-          : undefined,
+        index === 10 && PANEL_IDS.includes(message.speaker as PanelId)
+          ? "question"
+          : step.speaker === message.speaker &&
+              step.phase !== "awaiting_user" &&
+              step.phase !== "choose_panel"
+            ? step.phase
+            : undefined,
     };
   });
 }
@@ -97,7 +102,10 @@ export const PANELS: DiscussionBot[] = [
   },
 ];
 export function councilStep(
-  session: Pick<DiscussionSession, "next_speaker_index" | "completed_turns">,
+  session: Pick<
+    DiscussionSession,
+    "next_speaker_index" | "completed_turns" | "selected_panel"
+  >,
 ): {
   speaker: PanelId | "moderator" | "user";
   phase: NonNullable<DiscussionSession["phase"]>;
@@ -109,10 +117,9 @@ export function councilStep(
   if (cursor <= 8) return { speaker: PANEL_IDS[cursor - 5], phase: "debate" };
   if (cursor === 9) return { speaker: "moderator", phase: "bridge" };
   if (cursor === 10)
-    return {
-      speaker: PANEL_IDS[session.completed_turns % 4],
-      phase: "question",
-    };
+    return session.selected_panel && PANEL_IDS.includes(session.selected_panel)
+      ? { speaker: session.selected_panel, phase: "question" }
+      : { speaker: "user", phase: "choose_panel" };
   return { speaker: "user", phase: "awaiting_user" };
 }
 export function councilDemoReply(session: DiscussionSession) {
@@ -123,7 +130,7 @@ export function councilDemoReply(session: DiscussionSession) {
       "[시연] " +
       (phase === "opening"
         ? "네 마음속 네 명이 모였어. 각자의 목소리를 들어보자."
-        : `마음의 결이 서로 다르네. 이번에는 ${PANELS[session.completed_turns % 4].name}이 묻고 싶대.`)
+        : "마음의 결이 서로 다르네. 다음 질문을 맡길 패널을 골라줘.")
     );
   if (phase === "question")
     return (

@@ -6,12 +6,16 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 
-def thumbnail_for(original: Path, directory: Path) -> Path:
+def thumbnail_path(original: Path, directory: Path) -> Path:
     stat = original.stat()
     # 원본 교체 또는 미리보기 규격 변경 시 이전 파일을 재사용하지 않습니다.
     identity = f'v1:{original.name}:{stat.st_size}:{stat.st_mtime_ns}'
     name = hashlib.sha256(identity.encode()).hexdigest() + '.jpg'
-    target = directory / name
+    return directory / name
+
+
+def thumbnail_for(original: Path, directory: Path) -> Path:
+    target = thumbnail_path(original, directory)
     if target.is_file():
         return target
     directory.mkdir(parents=True, exist_ok=True)

@@ -7,6 +7,7 @@ import {
   ImageBackground,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   Switch,
   type ScrollViewInstance,
@@ -20,6 +21,7 @@ import Slider from "@react-native-community/slider";
 import { Sound } from "../../components/Sound";
 import { AmbientGlow } from "../../components/AmbientGlow";
 import { places } from "../../config/assets";
+import { chatBackgrounds } from "../../config/chatBackgrounds";
 import { useStore } from "../../storage/store";
 import {
   api,
@@ -30,9 +32,10 @@ import {
   type GenerationJob,
   type Account,
 } from "../../services/api";
-import GenderSelector from "./GenderSelector";
 import { splitChatDisplay } from "../../services/chatDisplay";
 import ChatArtwork from "./ChatArtwork";
+import ChatReply from "./ChatReply";
+import { Ionicons } from "@expo/vector-icons";
 import { useImageViewport } from "./ArtworkImage";
 
 // 메시지 행은 투명하게 유지하고 작은 말풍선에만 기존 반투명 색을 적용합니다.
@@ -90,6 +93,8 @@ export default function OnlineChat({
   activeJob,
   reviewing,
   poemFont,
+  onHistoryCleared,
+  onDeleteArtwork,
 }: {
   session: OnlineSession;
   account: Account;
@@ -102,6 +107,8 @@ export default function OnlineChat({
   activeJob?: GenerationJob;
   reviewing: boolean;
   poemFont?: string;
+  onHistoryCleared: (session: OnlineSession) => void;
+  onDeleteArtwork: (id: string) => Promise<void>;
 }) {
   const [entryThrough, setEntryThrough] = useState<number | null>(null);
   const [browsingHistory, setBrowsingHistory] = useState(false);
@@ -111,6 +118,8 @@ export default function OnlineChat({
   const [chatHeight, setChatHeight] = useState(0);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const messageVersion = useRef(0);
   const [messages, setMessages] = useState<OnlineMessage[]>([]);
   const [input, setInput] = useState("");
   const [draft, setDraft] = useState("");
@@ -143,8 +152,9 @@ export default function OnlineChat({
   const { state, update } = useStore();
   const place = places[session.place_id];
   async function reload() {
+    const version = messageVersion.current;
     const next = await api<OnlineMessage[]>(`/sessions/${session.id}/messages`);
-    if (mounted.current) {
+    if (mounted.current && version === messageVersion.current) {
       setEntryThrough(
         (current) => current ?? Math.max(0, ...next.map((m) => m.id)),
       );
@@ -286,15 +296,19 @@ export default function OnlineChat({
               imageScope={imageScope}
               viewport={imageViewport}
               poemFont={poemFont}
+              deleteDisabled={sending || delivering || deleting || reviewing}
+              onDelete={() => confirmArtworkDelete(message.artwork!)}
             />
           </AssistantBubble>
         )}
         <AssistantBubble
           avatar={places[message.place_id ?? session.place_id].avatar}
         >
-          <Copy>
-            {message.artwork ? message.artwork.interpretation : message.text}
-          </Copy>
+          {message.artwork ? (
+            <Copy>{message.artwork.interpretation}</Copy>
+          ) : (
+            <ChatReply text={message.text} />
+          )}
         </AssistantBubble>
       </View>
     ) : (
@@ -313,8 +327,95 @@ export default function OnlineChat({
       </View>
     );
   }
+  function confirmArtworkDelete(
+    artwork: NonNullable<OnlineMessage["artwork"]>,
+  ) {
+    Alert.alert(
+      "작품을 삭제할까요?",
+      "그림·시와 작품 설명이 채팅방, 갤러리, 피드에서 함께 삭제됩니다. 되돌릴 수 없습니다.",
+      [
+        { text: "취소", style: "cancel" },
+        {
+          text: "삭제",
+          style: "destructive",
+          onPress: () => void removeArtwork(artwork.id),
+        },
+      ],
+    );
+  }
+  async function removeArtwork(id: string) {
+    if (locked.current || sending || reviewing) {
+      setError("대화나 작품 확인이 진행 중입니다. 잠시 후 다시 삭제해 주세요.");
+      return;
+    }
+    locked.current = true;
+    setDeleting(true);
+    messageVersion.current++;
+    try {
+      await onDeleteArtwork(id);
+      if (mounted.current)
+        setMessages((current) => current.filter((m) => m.artwork?.id !== id));
+      await reload();
+    } catch (e) {
+      if (mounted.current)
+        setError(e instanceof Error ? e.message : "작품을 삭제하지 못했어요.");
+    } finally {
+      locked.current = false;
+      if (mounted.current) setDeleting(false);
+    }
+  }
+  function confirmClearHistory() {
+    Alert.alert(
+      "모든 공간 대화를 삭제할까요?",
+      "모든 공간의 대화와 AI 기억을 삭제하고 새 대화를 시작합니다. 이전 내용은 이후 대화·그림 생성에 참고하지 않습니다. 갤러리 작품과 마음 회의는 유지됩니다. 되돌릴 수 없습니다.",
+      [
+        { text: "취소", style: "cancel" },
+        {
+          text: "전체 삭제",
+          style: "destructive",
+          onPress: () => void clearHistory(),
+        },
+      ],
+    );
+  }
+  async function clearHistory() {
+    if (locked.current || sending || reviewing || generationBusy) {
+      setProfileError(
+        "대화나 그림 작업이 진행 중입니다. 완료 후 다시 삭제해 주세요.",
+      );
+      return;
+    }
+    locked.current = true;
+    setDeleting(true);
+    setProfileError("");
+    messageVersion.current++;
+    try {
+      const result = await api<{ session: OnlineSession }>(
+        `/chat-history?session_id=${encodeURIComponent(session.id)}`,
+        "DELETE",
+      );
+      if (mounted.current) {
+        setMessages([]);
+        setInput("");
+        setFailed(null);
+        setSettingsOpen(false);
+        onHistoryCleared(result.session);
+      }
+    } catch (e) {
+      if (mounted.current)
+        setProfileError(
+          e instanceof Error ? e.message : "대화를 삭제하지 못했어요.",
+        );
+    } finally {
+      locked.current = false;
+      if (mounted.current) setDeleting(false);
+    }
+  }
   return (
-    <ImageBackground source={place.background} style={styles.screen}>
+    <ImageBackground
+      source={chatBackgrounds[session.place_id]}
+      style={styles.screen}
+    >
       <AmbientGlow
         placeId={session.place_id}
         enabled={state.settings.glowEnabled}
@@ -489,9 +590,11 @@ export default function OnlineChat({
                   {display.current.map(renderMessage)}
                   {(draft || status || loading) && (
                     <AssistantBubble avatar={place.avatar}>
-                      <Copy>
-                        {draft || status || "기록을 불러오고 있어요…"}
-                      </Copy>
+                      {draft ? (
+                        <ChatReply text={draft} streaming />
+                      ) : (
+                        <Copy>{status || "기록을 불러오고 있어요…"}</Copy>
+                      )}
                     </AssistantBubble>
                   )}
                   {(activeJob || reviewing) && (
@@ -565,6 +668,7 @@ export default function OnlineChat({
                     disabled={
                       sending ||
                       delivering ||
+                      deleting ||
                       loading ||
                       (!failed && !input.trim())
                     }
@@ -602,7 +706,49 @@ export default function OnlineChat({
                 void saveProfile({ show_history })
               }
             />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="대화 기록 삭제"
+              accessibilityState={{
+                disabled:
+                  sending ||
+                  delivering ||
+                  deleting ||
+                  reviewing ||
+                  generationBusy,
+              }}
+              disabled={
+                sending || delivering || deleting || reviewing || generationBusy
+              }
+              onPress={confirmClearHistory}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                opacity:
+                  sending ||
+                  delivering ||
+                  deleting ||
+                  reviewing ||
+                  generationBusy
+                    ? 0.45
+                    : pressed
+                      ? 0.65
+                      : 1,
+              })}
+            >
+              <Ionicons name="trash-outline" size={18} color="#526E46" />
+              <Text style={{ fontSize: 13, color: "#526E46" }}>
+                대화 기록 삭제
+              </Text>
+            </Pressable>
           </View>
+          {profileError ? <Copy>{profileError}</Copy> : null}
+          <Copy muted>
+            대화 삭제는 모든 공간에 적용됩니다. 그림 작업 중에는 완료 후 삭제할
+            수 있어요.
+          </Copy>
           <Sound placeId={session.place_id} />
           <View
             style={{
@@ -664,22 +810,6 @@ export default function OnlineChat({
               setSettingsOpen(false);
             }}
           />
-          <View
-            style={{
-              backgroundColor: "#EEEDE5",
-              borderRadius: 20,
-              padding: 12,
-              gap: 8,
-            }}
-          >
-            <GenderSelector
-              value={account.gender}
-              disabled={savingProfile}
-              onChange={(gender) => void saveProfile({ gender })}
-            />
-            <Copy muted>변경한 성별은 다음 작품부터 반영돼요.</Copy>
-            {profileError ? <Copy>{profileError}</Copy> : null}
-          </View>
         </Sheet>
       )}
     </ImageBackground>
