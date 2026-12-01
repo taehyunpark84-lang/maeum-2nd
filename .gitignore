@@ -36,3 +36,5 @@ web-build/
 *.key
 *.p12
 *.pfx
+
+/scripts/local-development.json

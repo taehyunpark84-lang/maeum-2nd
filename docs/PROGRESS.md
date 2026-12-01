@@ -727,3 +727,17 @@
 - 병합된 main 검증: 백엔드 112개(22.23초), 모바일 65개 및 타입 검사·린트 모두 통과. 백엔드는 기존 개발 venv를 사용하되 main 소스/테스트와 임시 DB/mock 설정으로 실행하고 .env 읽기를 차단. 개발 브랜치 Android export 1,541 모듈/84 자산 검증 결과를 유지하며 동일 소스에 대한 재번들링은 생략.
 - 한국어 Summary/Description 및 마이그레이션·검증 경계를 docs/RELEASE_2026_12_01.md와 병합 커밋 메시지에 기록. Git 대상 52개 파일의 키 형태·환경/DB/런타임 경로 검사 통과. 실제 키·환경·개인 DB·생성 작품·모델 가중치·설치 의존성 제외. GitHub main 일반 푸시 후 원격 커밋 일치를 확인하는 절차로 진행하며 강제 푸시는 사용하지 않음.
 - 이번 Git 작업에서는 개인/운영 DB 마이그레이션, 사용자 프로세스 중지/재시작, 클라우드 배포를 수행하지 않음. 실제 운영 환경의 j119 적용은 백업 후 별도 배포 작업에서 수행해야 함. 사용자의 개발 실행 위치 C:\dev\maeum-development는 유지.
+
+
+## 2026-12-01 새 실제 AI 개발 환경 준비
+
+- 워크트리 `C:\Users\smhrd1\.codex\worktrees\c719\maeum-latest`, 시작 `970a79e`, 브랜치 `codex/next-development`.
+- 기존 환경·클라우드 보존. 실제 키는 새 backend/.env에만 연결. API 8010/감정 8011/Expo 8082 및 다음 개발 앱 ID·저장 키 분리 완료.
+- Node 의존성은 독립 복사, Python venv는 기존 패키지를 읽기 참조, 모델은 외부 경로 읽기 참조. 기존 lockfile 유지/일치 및 두 pip check 통과. 의존성 변경 전 분리 절차 문서화.
+- 새 DB `backend/storage/maeum-next-development.db`: Alembic j119_private_actions_panel, schema check/무결성/외래 키 통과, 업무 테이블 19개 전부 0건.
+- 실제 합성 텍스트 1회·PNG 1회 생성(1024×1536), localhost/LAN openai health, 새 worker(동시 8개), 실제 감정 HTTP 추론+어댑터 통과.
+- 실제 키/개발 DB를 차단한 mock 임시 DB 백엔드 112개, 모바일 타입/린트/65개 통과. Android Expo 실제 1,677 모듈 번들 및 새 API/저장 키 확인.
+- 검증 결과/생성물은 Git 제외 tmp에만 기록. 휴대폰 조작/APK/iOS는 미검증.
+- 실행·종료·재실행과 경로/설정은 [새 환경 안내](LOCAL_DEVELOPMENT_2026_12_01.md) 참조.
+
+- 최종 확인: 검증용 실행기 4개와 해당 자식만 종료, 기존 8000/8001 서버 PID 유지. 새 8010/8011/8082 포트 해제. 최종 재측정 C 여유 약 1.7GB(실행 중 시스템 사용량에 따라 변동). 이 워크트리의 node_modules 약 605MB, 검증 tmp 약 27MB. 실제 개발 DB는 종료 후에도 19개 업무 테이블 0건/무결성·외래 키 정상.
