@@ -9,7 +9,9 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column('jobs', sa.Column('revision_instruction', sa.Text(), nullable=False, server_default=''))
+    # MySQL 8 requires an expression for a TEXT default; SQLite accepts it too.
+    op.add_column('jobs', sa.Column('revision_instruction', sa.Text(), nullable=False,
+                                  server_default=sa.text("('')")))
 
 
 def downgrade():
