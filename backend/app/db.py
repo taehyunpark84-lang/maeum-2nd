@@ -1,7 +1,7 @@
 """SQLite와 MySQL에서 같은 ORM을 사용합니다. 운영 스키마는 Alembic으로 관리합니다."""
 import time
 import uuid
-from sqlalchemy import create_engine, event, String, Text, Integer, Boolean, Float, ForeignKey, UniqueConstraint
+from sqlalchemy import create_engine, event, String, Text, Integer, Boolean, Float, ForeignKey, UniqueConstraint, text as sql_text
 from sqlalchemy.dialects.mysql import DOUBLE
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from .config import DATABASE_URL
@@ -95,7 +95,7 @@ class Job(Base):
     gender_snapshot: Mapped[str | None] = mapped_column(String(6), nullable=True)
     # Logical reference: the original diary is removed only after successful replacement.
     replaces_diary_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
-    revision_instruction: Mapped[str] = mapped_column(Text, default='', server_default='')
+    revision_instruction: Mapped[str] = mapped_column(Text, default='', server_default=sql_text("('')"))
     status: Mapped[str] = mapped_column(String(20), default='queued')
     stage: Mapped[str] = mapped_column(String(30), default='queued')
     plan: Mapped[str] = mapped_column(Text, default='')
