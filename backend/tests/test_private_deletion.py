@@ -75,7 +75,7 @@ def test_clear_forgets_all_space_context_without_deleting_art_account_or_council
     assert client.post(f'/sessions/{forest}/preview').status_code == 409
     assert client.post(f'/sessions/{fresh}/preview').status_code == 422
     histories = []
-    async def stream(user, place, history):
+    async def stream(user, place, history, **kwargs):
         histories.extend(history)
         yield '새 답변'
     monkeypatch.setattr(ai, 'stream_chat', stream)

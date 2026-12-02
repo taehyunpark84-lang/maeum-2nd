@@ -33,6 +33,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     gender: Mapped[str] = mapped_column(String(6), default="male", server_default="male")
     show_history: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    chat_emotion_reference_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 class Login(Base):
     __tablename__ = 'logins'
@@ -92,6 +93,9 @@ class Job(Base):
     source_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     gender_snapshot: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    # Logical reference: the original diary is removed only after successful replacement.
+    replaces_diary_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    revision_instruction: Mapped[str] = mapped_column(Text, default='', server_default='')
     status: Mapped[str] = mapped_column(String(20), default='queued')
     stage: Mapped[str] = mapped_column(String(30), default='queued')
     plan: Mapped[str] = mapped_column(Text, default='')

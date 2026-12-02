@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   ActivityIndicator,
@@ -32,16 +38,17 @@ import { audioSources } from "../../config/assets";
 import {
   api,
   ApiError,
-  API_URL,
   restoreToken,
   saveToken,
   requestId,
   type Account,
   type Artwork,
   type GenerationJob,
-  type Metric,
   type OnlineSession,
 } from "../../services/api";
+import { subscribeLogout } from "../../services/authEvents";
+import ArtworkEditButton from "./ArtworkEditButton";
+import { AccountSettings } from "../../services/accountSettings";
 import { saveArtwork } from "../../services/saveArtwork";
 import { publicationInput } from "../../services/publication";
 import PlaceCards from "../PlaceCards";
@@ -64,6 +71,18 @@ export default function OnlineApp() {
   const [feedVersion, setFeedVersion] = useState(0);
   const [historyArt, setHistoryArt] = useState<Artwork | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
+  const [profileControl] = useState(
+    () =>
+      new AccountSettings(
+        (method, patch) => api("/me", method, patch),
+        setAccount,
+        () => {},
+      ),
+  );
+  const profileState = useSyncExternalStore(
+    profileControl.subscribe,
+    profileControl.getSnapshot,
+  );
   const galleryScroll = useRef<ScrollViewInstance>(null);
   const imageViewport = useImageViewport(galleryScroll);
   const [imageScope, setImageScope] = useState("");
@@ -104,10 +123,40 @@ export default function OnlineApp() {
   const [busy, setBusy] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [metrics, setMetrics] = useState<Metric[] | null>(null);
+  const [editing, setEditing] = useState<{
+    id: string;
+    title: string;
+    instruction: string;
+    requestId: string;
+  } | null>(null);
   const [fontsLoaded] = useFonts({ PoemFont: NanumMyeongjo_400Regular });
   const actionLock = useRef(false);
   const epoch = useRef(0);
+  useEffect(
+    () => () => {
+      epoch.current++;
+      profileControl.reset();
+    },
+    [profileControl],
+  );
+  useEffect(
+    () =>
+      subscribeLogout(() => {
+        epoch.current++;
+        profileControl.reset();
+        setAccount(null);
+        setChat(null);
+        setArt(null);
+        setHistoryArt(null);
+        setPreview(null);
+        setEditing(null);
+        setShareOpen(false);
+        setSettings(false);
+        setArtworks([]);
+        setJobs([]);
+      }),
+    [profileControl],
+  );
   const audio = useAudioController();
   const activeJob = jobs.find((job) =>
     ["queued", "running"].includes(job.status),
@@ -135,12 +184,16 @@ export default function OnlineApp() {
     setJobs(nextJobs);
   }, []);
   const authenticate = useCallback(async () => {
+    profileControl.reset();
+    const generation = ++epoch.current;
     const user = await api<Account>("/me");
     await refresh();
+    if (generation !== epoch.current) return;
     // 이미지 캐시만 로그인마다 분리합니다. 인증 처리 자체는 그대로입니다.
     setImageScope(`${user.id}-${Date.now()}-${Math.random()}`);
     setAccount(user);
-  }, [refresh]);
+    profileControl.activate(user);
+  }, [refresh, profileControl]);
   useEffect(() => {
     restoreToken()
       .then(async (exists) => {
@@ -163,6 +216,7 @@ export default function OnlineApp() {
       } catch (e) {
         if (alive && e instanceof ApiError && e.status === 401) {
           epoch.current++;
+          profileControl.reset();
           setAccount(null);
           setChat(null);
           setArt(null);
@@ -170,7 +224,6 @@ export default function OnlineApp() {
           setPreview(null);
           setArtworks([]);
           setJobs([]);
-          setMetrics(null);
           await saveToken("");
         } else if (alive)
           setError("서버 상태를 확인하지 못했어요. 자동으로 다시 연결합니다.");
@@ -187,7 +240,7 @@ export default function OnlineApp() {
       clearInterval(interval);
       sub.remove();
     };
-  }, [account, refresh]);
+  }, [account, refresh, profileControl]);
   useEffect(() => {
     const id = chat?.place_id ?? null;
     audio.select(id, id ? audioSources[id] : null);
@@ -214,6 +267,27 @@ export default function OnlineApp() {
       return () => sub.remove();
     }, [art, tab, chat, historyArt]),
   );
+
+  useEffect(() => {
+    profileControl.setExpiryHandler(() => {
+      epoch.current++;
+      profileControl.reset();
+      setAccount(null);
+      setChat(null);
+      setArt(null);
+      setHistoryArt(null);
+      setPreview(null);
+      setArtworks([]);
+      setJobs([]);
+      void saveToken("");
+    });
+  }, [profileControl]);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void profileControl.refresh();
+    });
+    return () => sub.remove();
+  }, [profileControl]);
 
   async function perform(action: () => Promise<void>) {
     if (actionLock.current) return;
@@ -270,20 +344,54 @@ export default function OnlineApp() {
       setPreview(null);
     });
   }
+  async function openArtworkEditor(id: string) {
+    if (generationBusy) return;
+    const version = epoch.current;
+    await perform(async () => {
+      const original = await api<{
+        id: string;
+        title: string;
+        approved_summary: string;
+      }>(`/diaries/${encodeURIComponent(id)}/edit`);
+      if (version !== epoch.current) return;
+      setEditing({
+        id: original.id,
+        title: original.title,
+        instruction: "",
+        requestId: requestId(),
+      });
+    });
+  }
+  async function reviseArtwork() {
+    if (!editing || activeJob) return;
+    const version = epoch.current;
+    await perform(async () => {
+      const job = await api<GenerationJob>(
+        `/diaries/${encodeURIComponent(editing.id)}/revise`,
+        "POST",
+        {
+          request_id: editing.requestId,
+          edit_instruction: editing.instruction,
+        },
+      );
+      if (version !== epoch.current) return;
+      setJobs((current) => [
+        job,
+        ...current.filter((item) => item.id !== job.id),
+      ]);
+      setEditing(null);
+      setShareOpen(false);
+      setFeedVersion((value) => value + 1);
+    });
+  }
   async function logout() {
     await perform(async () => {
-      await api("/auth/logout", "POST");
+      try {
+        await api("/auth/logout", "POST");
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 401)) throw e;
+      }
       await saveToken("");
-      epoch.current++;
-      setAccount(null);
-      setChat(null);
-      setArt(null);
-      setHistoryArt(null);
-      setPreview(null);
-      setSettings(false);
-      setArtworks([]);
-      setJobs([]);
-      setMetrics(null);
     });
   }
   async function deleteArtwork(id: string) {
@@ -378,7 +486,8 @@ export default function OnlineApp() {
           key={chat.id}
           imageScope={imageScope}
           account={account}
-          onProfileChange={setAccount}
+          profileControl={profileControl}
+          profileState={profileState}
           session={chat}
           onBack={() => setChat(null)}
           onDiary={() => void prepareDiary()}
@@ -388,6 +497,7 @@ export default function OnlineApp() {
           poemFont={fontsLoaded ? "PoemFont" : undefined}
           mock={account.ai_mode === "mock"}
           onDeleteArtwork={deleteArtwork}
+          onEditArtwork={(id) => void openArtworkEditor(id)}
           onHistoryCleared={(session) => {
             epoch.current++;
             setPreview(null);
@@ -506,10 +616,21 @@ export default function OnlineApp() {
                   secondary
                   onPress={() => setHistoryArt(art)}
                 />
-                <ArtworkDeleteButton
-                  disabled={busy}
-                  onPress={() => confirmArtworkDelete(art.id)}
-                />
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <ArtworkEditButton
+                    disabled={generationBusy}
+                    onPress={() => void openArtworkEditor(art.id)}
+                  />
+                  <ArtworkDeleteButton
+                    disabled={busy}
+                    onPress={() => confirmArtworkDelete(art.id)}
+                  />
+                </View>
                 <Copy muted>
                   시는 사진에 합성하지 않습니다. 사진첩에는 그림만 저장됩니다.
                 </Copy>
@@ -852,48 +973,63 @@ export default function OnlineApp() {
           />
         </Sheet>
       )}
+      {editing && (
+        <Sheet
+          title="작품 수정"
+          avoidKeyboard
+          onClose={() => {
+            if (!busy) setEditing(null);
+          }}
+        >
+          <Copy>
+            {editing.title}의 원본에서 바꿀 부분만 적어 주세요. 요청하지 않은
+            인물·성별·의상·구도·배경·화풍은 유지하도록 편집합니다.
+          </Copy>
+          <ArtworkImage
+            id={editing.id}
+            scope={imageScope}
+            style={{
+              width: 140,
+              maxWidth: "100%",
+              aspectRatio: 2 / 3,
+              alignSelf: "center",
+              borderRadius: 12,
+            }}
+          />
+          <Field
+            label="그림에서 변경할 부분 · 비공개"
+            placeholder="예: 같은 인물과 배경을 유지하고 머리카락만 더 짧게 해줘"
+            multiline
+            maxLength={6000}
+            value={editing.instruction}
+            editable={!busy}
+            onChangeText={(instruction) =>
+              setEditing((current) =>
+                current ? { ...current, instruction } : null,
+              )
+            }
+          />
+          <Copy muted>
+            원본 이미지를 기준으로 요청한 부분만 편집합니다. 제목과 시는
+            유지합니다. 새 작품이 완성되면 원본과 기존 피드 게시물이 삭제되고,
+            새 작품은 비공개로 보관됩니다. 실패하면 원본은 유지됩니다.
+          </Copy>
+          {error ? <Copy>{error}</Copy> : null}
+          <Button
+            label={busy ? "접수 중…" : "요청한 부분만 수정하기"}
+            disabled={generationBusy || !editing.instruction.trim()}
+            onPress={() => void reviseArtwork()}
+          />
+        </Sheet>
+      )}
       {settings && (
-        <Sheet title="계정과 테스트" onClose={() => setSettings(false)}>
-          <Copy>{account.nickname}님의 비공개 보관함</Copy>
+        <Sheet onClose={() => setSettings(false)}>
           <Button
             label="로그아웃"
             secondary
             disabled={busy}
             onPress={() => void logout()}
           />
-          {__DEV__ && (
-            <>
-              <Copy muted>서버: {API_URL}</Copy>
-              <Button
-                label="최근 AI 호출 측정값 보기"
-                secondary
-                disabled={busy}
-                onPress={() =>
-                  void perform(async () =>
-                    setMetrics(await api<Metric[]>("/metrics")),
-                  )
-                }
-              />
-              {metrics?.length === 0 && <Copy>아직 측정 기록이 없습니다.</Copy>}
-              {metrics?.map((metric, index) => (
-                <View key={index} style={styles.card}>
-                  <Copy>
-                    {metric.kind} · {metric.model}
-                  </Copy>
-                  <Copy>
-                    전체 {metric.seconds.toFixed(2)}초 · 첫 글자{" "}
-                    {metric.first_token_seconds?.toFixed(2) ?? "-"}초
-                  </Copy>
-                  <Text selectable>
-                    {JSON.stringify(metric.settings, null, 2)}
-                  </Text>
-                  <Text selectable>
-                    {JSON.stringify(metric.usage, null, 2)}
-                  </Text>
-                </View>
-              ))}
-            </>
-          )}
         </Sheet>
       )}
     </View>

@@ -143,7 +143,7 @@ export class DiscussionController {
       this.accept(session);
       this.patch({
         showHistory: settings.show_history,
-        reminderEnabled: settings.reminder_enabled ?? true,
+        reminderEnabled: true,
         ready: true,
       });
       if (
@@ -412,7 +412,7 @@ export class DiscussionController {
       const settings = await this.service.saveSettings({
         show_history: showHistory,
         ...(this.snapshot.session?.protocol_version === 2
-          ? { reminder_enabled: this.snapshot.reminderEnabled }
+          ? { reminder_enabled: true }
           : {}),
       });
       if (!op.valid()) return false;
@@ -425,18 +425,18 @@ export class DiscussionController {
       if (op.valid()) this.patch({ busy: null });
     }
   };
-  saveReminder = async (enabled: boolean) => {
+  saveReminder = async (_enabled: boolean) => {
     if (this.snapshot.busy) return false;
     this.pause();
     const op = this.begin("settings");
     try {
-      const settings = await this.service.saveSettings({
+      await this.service.saveSettings({
         show_history: this.snapshot.showHistory,
-        reminder_enabled: enabled,
+        reminder_enabled: true,
       });
       if (!op.valid()) return false;
       this.patch({
-        reminderEnabled: settings.reminder_enabled ?? true,
+        reminderEnabled: true,
         busy: null,
       });
       const current = this.snapshot.session;

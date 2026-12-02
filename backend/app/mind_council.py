@@ -116,8 +116,8 @@ bridge: 앞선 입장 차이를 1~2문장으로 짚고, 다음 질문을 맡을 
                          'content': message['text'] if message['speaker'] == 'user'
                          else f"[라운드 {message['turn']} / {message.get('phase', '이전 발언')}] {message['speaker']}: {message['text']}"})
     # Separate trusted developer instruction, sent afresh on EVERY panel generation.
-    # Off really removes the extra message; the base persona stays in instructions.
-    if reminder_enabled and speaker in PANEL_IDS:
+    # Always reinforce the speaking panel, including legacy callers passing False.
+    if speaker in PANEL_IDS:
         messages.append({'role': 'developer', 'content': f'[핵심 페르소나 리마인더]\n{reminder(speaker)}'})
     return dict(instructions=instructions, input=messages, store=False)
 

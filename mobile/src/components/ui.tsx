@@ -143,7 +143,7 @@ export function Sheet({
   footer,
   avoidKeyboard = false,
 }: React.PropsWithChildren<{
-  title: string;
+  title?: string;
   onClose: () => void;
   footer?: React.ReactNode;
   avoidKeyboard?: boolean;
@@ -162,7 +162,7 @@ export function Sheet({
           >
             <View style={styles.row}>
               <View style={{ flex: 1 }}>
-                <Title>{title}</Title>
+                {title ? <Title>{title}</Title> : null}
               </View>
               <IconButton name="close" label="닫기" onPress={onClose} />
             </View>

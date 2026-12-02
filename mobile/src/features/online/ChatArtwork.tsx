@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Copy, IconButton } from "../../components/ui";
 import ArtworkDeleteButton from "./ArtworkDeleteButton";
+import ArtworkEditButton from "./ArtworkEditButton";
 import { type Artwork } from "../../services/api";
 import ArtworkImage, { type ImageViewport } from "./ArtworkImage";
 
@@ -19,6 +20,7 @@ export default function ChatArtwork({
   viewport,
   poemFont,
   onDelete,
+  onEdit,
   deleteDisabled = false,
 }: {
   artwork: Artwork;
@@ -26,6 +28,7 @@ export default function ChatArtwork({
   viewport: ImageViewport;
   poemFont?: string;
   onDelete: () => void;
+  onEdit: () => void;
   deleteDisabled?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -76,7 +79,17 @@ export default function ChatArtwork({
             그림과 시 전체 보기
           </Text>
         </Pressable>
-        <ArtworkDeleteButton disabled={deleteDisabled} onPress={onDelete} />
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 4,
+          }}
+        >
+          <ArtworkEditButton disabled={deleteDisabled} onPress={onEdit} />
+          <ArtworkDeleteButton disabled={deleteDisabled} onPress={onDelete} />
+        </View>
       </View>
       <Modal
         visible={expanded}

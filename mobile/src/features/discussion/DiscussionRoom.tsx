@@ -27,6 +27,7 @@ import {
   type CouncilTranscriptRow,
 } from "./council";
 import { CouncilAvatar } from "./CouncilAvatar";
+import DiscussionLogout from "./DiscussionLogout";
 import LegacyDiscussionRoom from "./LegacyDiscussionRoom";
 import type { DiscussionMessage, DiscussionService, PanelId } from "./types";
 
@@ -42,10 +43,12 @@ export default function DiscussionRoom({
   service,
   nickname,
   onNavigate,
+  onLogout,
 }: {
   service: DiscussionService;
   nickname: string;
   onNavigate: (tab: "places" | "gallery") => void;
+  onLogout: () => Promise<void>;
 }) {
   const discussion = useDiscussion(service);
   const {
@@ -56,7 +59,6 @@ export default function DiscussionRoom({
     waiting,
     error,
     visibleMessages,
-    reminderEnabled,
     canAnswer,
   } = discussion;
   const [newAgenda, setNewAgenda] = useState(false);
@@ -83,6 +85,7 @@ export default function DiscussionRoom({
         service={service}
         nickname={nickname}
         onNavigate={onNavigate}
+        onLogout={onLogout}
         onNewCouncil={() => {
           discussion.pause();
           setShowLegacy(false);
@@ -542,28 +545,6 @@ export default function DiscussionRoom({
             </View>
             <View style={s.settingRow}>
               <View style={s.flex}>
-                <Text style={s.settingTitle}>페르소나 리마인더</Text>
-                <Text style={s.settingHint}>
-                  각 패널이 말할 때 핵심 성격을 다시 전달해요. 변경은 다음
-                  발언부터 적용돼요.
-                </Text>
-              </View>
-              <Switch
-                accessibilityLabel="페르소나 리마인더"
-                value={reminderEnabled}
-                disabled={!!busy}
-                onValueChange={(value) => void discussion.saveReminder(value)}
-              />
-            </View>
-            <Text style={s.settingHint}>
-              기본 페르소나는 계속 유지되며, 끄면 추가 리마인더 메시지를 보내지
-              않아요.
-              {service.mode === "mock"
-                ? " 현재는 네트워크를 사용하지 않는 시연모드예요."
-                : ""}
-            </Text>
-            <View style={s.settingRow}>
-              <View style={s.flex}>
                 <Text style={s.settingTitle}>이전 라운드 대화 표시</Text>
                 <Text style={s.settingHint}>
                   최근 라운드는 항상 남아요. 켜면 이 안건의 이전 대화도 함께 볼
@@ -577,6 +558,7 @@ export default function DiscussionRoom({
                 onValueChange={(value) => void discussion.saveHistory(value)}
               />
             </View>
+            <DiscussionLogout onLogout={onLogout} onPause={discussion.pause} />
             {error ? <Text style={s.errorText}>{error}</Text> : null}
           </SafeAreaView>
         </View>

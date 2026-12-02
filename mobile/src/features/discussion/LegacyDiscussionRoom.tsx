@@ -25,6 +25,7 @@ import type {
   DiscussionMessage,
   DiscussionService,
 } from "./types";
+import DiscussionLogout from "./DiscussionLogout";
 import { useDiscussion } from "./useDiscussion";
 
 const botColors: Record<BotId, { ink: string; pale: string; line: string }> = {
@@ -133,11 +134,13 @@ export default function DiscussionRoom({
   nickname,
   onNavigate,
   onNewCouncil,
+  onLogout,
 }: {
   service: DiscussionService;
   nickname: string;
   onNavigate: (tab: "places" | "gallery") => void;
   onNewCouncil?: () => void;
+  onLogout: () => Promise<void>;
 }) {
   const discussion = useDiscussion(service);
   const {
@@ -704,6 +707,10 @@ export default function DiscussionRoom({
               <View style={s.settingRow}>
                 <View style={s.flex}>
                   <Text style={s.settingTitle}>이전 생각방 대화 표시</Text>
+                  <DiscussionLogout
+                    onLogout={onLogout}
+                    onPause={discussion.pause}
+                  />
                   <Copy muted>
                     페이지 재입장이나 앱 재시작 후에도 이전 메시지를 보여줍니다.
                   </Copy>

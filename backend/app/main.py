@@ -1,12 +1,13 @@
 """FastAPI 진입점. 사용자 인증/소유권/중복 요청은 AI 프롬프트가 아닌 서버에서 검사합니다."""
 import asyncio
+from contextlib import aclosing
 import json
 import secrets
 import time
 from typing import Annotated, Literal
 from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.responses import StreamingResponse, FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, AliasChoices
 from sqlalchemy import select, delete, func
 from sqlalchemy.exc import IntegrityError
 from .db import Db, User, Login, Conversation, Message, ChatLock, Job, ActiveJob, Diary, Metric, UserMemory, ArtPreview, uid
@@ -18,6 +19,7 @@ from .chat_text import clean_reply, public_chunks
 from .thumbnails import thumbnail_for
 from .shared_history import message_query, places_by_session, context_items, acquire_turn, release_turn
 from . import ai
+from .chat_emotion import Reference, classify_message, record_reference
 from .ai_errors import public_ai_error
 from .config import AI_MODE, DATA, IMAGE_REQUESTS_PER_HOUR
 from .tuning import CHAT_TIMEOUT_SECONDS, SUMMARY_TRIGGER_CHARS, RECENT_MESSAGE_COUNT, SUMMARY_MAX_CHARS, MAX_JOB_ATTEMPTS
@@ -40,6 +42,7 @@ class Credentials(BaseModel):
 class ProfileUpdate(BaseModel):
     gender: Literal['male', 'female'] | None = None
     show_history: bool | None = None
+    chat_emotion_reference_enabled: StrictBool = False
 
 class SessionInput(BaseModel):
     place_id: str
@@ -47,12 +50,18 @@ class SessionInput(BaseModel):
 class ChatInput(BaseModel):
     request_id: str = Field(pattern=r'^[a-zA-Z0-9-]{8,36}$')
     text: str = Field(min_length=1, max_length=3000)
+    chat_emotion_reference_enabled: StrictBool = False
 
 class JobInput(BaseModel):
     preview_id: str | None = None
     session_id: str
     request_id: str = Field(pattern=r'^[a-zA-Z0-9-]{8,36}$')
     approved_summary: str = Field(min_length=1, max_length=6000)
+
+class ArtworkRevisionInput(BaseModel):
+    request_id: str = Field(pattern=r'^[a-zA-Z0-9-]{8,36}$')
+    edit_instruction: str = Field(min_length=1, max_length=6000,
+        validation_alias=AliasChoices('edit_instruction', 'approved_summary'))
 
 def owned(db, model, key, user):
     row = db.get(model, key)
@@ -72,7 +81,7 @@ def message_json(row, place_id=None):
     return {'place_id':place_id, 'id':row.id, 'role':row.role, 'text':text, 'created':row.created}
 
 def job_json(row):
-    return {key:getattr(row,key) for key in ('id','session_id','status','stage','error','attempts','created')}
+    return {key:getattr(row,key) for key in ('id','session_id','status','stage','error','attempts','created','replaces_diary_id')}
 
 @app.get('/health')
 def health():
@@ -115,7 +124,8 @@ def logout(user: UserId, authorization: str = Header()):
 def me(user: UserId):
     with Db() as db:
         row = db.get(User,user)
-        return {'id':user,'nickname':row.nickname,'ai_mode':AI_MODE, 'gender':row.gender, 'show_history':row.show_history}
+        return {'id':user,'nickname':row.nickname,'ai_mode':AI_MODE, 'gender':row.gender, 'show_history':row.show_history,
+                'chat_emotion_reference_enabled':row.chat_emotion_reference_enabled}
 
 @app.patch('/me')
 def update_profile(body: ProfileUpdate, user: UserId):
@@ -125,9 +135,12 @@ def update_profile(body: ProfileUpdate, user: UserId):
             row.gender = body.gender
         if body.show_history is not None:
             row.show_history = body.show_history
+        if 'chat_emotion_reference_enabled' in body.model_fields_set:
+            row.chat_emotion_reference_enabled = body.chat_emotion_reference_enabled
         db.commit()
         return {'id':user, 'nickname':row.nickname, 'ai_mode':AI_MODE,
-                'gender':row.gender, 'show_history':row.show_history}
+                'gender':row.gender, 'show_history':row.show_history,
+                'chat_emotion_reference_enabled':row.chat_emotion_reference_enabled}
 
 
 @app.post('/sessions')
@@ -191,11 +204,22 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
     with Db() as db:
         session = writable_session(db, session_id, user)
         place = session.place_id
+        enabled = (body.chat_emotion_reference_enabled if 'chat_emotion_reference_enabled' in body.model_fields_set
+                   else db.get(User, user).chat_emotion_reference_enabled)
     owner = acquire_turn(user, CHAT_TIMEOUT_SECONDS + 30)
     if owner is None:
         raise HTTPException(409, '답변이 생성 중입니다. 잠시 후 다시 시도해 주세요.')
 
     async def events():
+        reference = None
+        reported = False
+        attempt = uid()
+        def reference_line():
+            nonlocal reported
+            reported = True
+            event = reference.event(session_id, body.request_id, attempt)
+            record_reference(user, event)
+            return json.dumps(event, ensure_ascii=False)+'\n'
         try:
             async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
                 with Db() as db:
@@ -204,6 +228,8 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
                     existing = db.scalar(select(Message).where(Message.session_id == session_id,
                         Message.request_id == body.request_id, Message.role == 'assistant'))
                     if existing:
+                        reference = Reference(enabled, threshold=None, included=None, reason='reused_response')
+                        yield reference_line()
                         yield json.dumps({'type':'done', 'message':message_json(existing, place)}, ensure_ascii=False)+'\n'
                         return
                     previous = db.scalar(select(Message).where(Message.session_id == session_id,
@@ -243,10 +269,17 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
                 # 오래된 미응답 메시지 재시도도 마지막 입력으로 확실히 전달합니다.
                 if not recent or recent[-1].id != previous.id:
                     history.append(request_message)
+                reference = await classify_message(body.text, enabled, mock=AI_MODE == 'mock')
                 output = ''
-                async for delta in public_chunks(ai.stream_chat(user, place, history)):
-                    output += delta
-                    yield json.dumps({'type':'delta', 'text':delta}, ensure_ascii=False)+'\n'
+                async with aclosing(ai.stream_chat(user, place, history, reference=reference)) as source:
+                    async with aclosing(public_chunks(source)) as chunks:
+                        async for delta in chunks:
+                            if not reported:
+                                yield reference_line()
+                            output += delta
+                            yield json.dumps({'type':'delta', 'text':delta}, ensure_ascii=False)+'\n'
+                if not reported:
+                    yield reference_line()
                 if not output.strip():
                     raise RuntimeError('빈 답변')
                 with Db() as db:
@@ -255,6 +288,8 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
                     db.commit()
                     yield json.dumps({'type':'done', 'message':message_json(reply, place)}, ensure_ascii=False)+'\n'
         except Exception as exc:
+            if reference is not None and reference.prepared and not reported:
+                yield reference_line()
             print('chat:', type(exc).__name__, flush=True)
             yield json.dumps({'type':'error', 'text':public_ai_error(exc)}, ensure_ascii=False)+'\n'
         finally:
@@ -299,6 +334,8 @@ def create_job(body: JobInput,user: UserId):
         writable_session(db,body.session_id,user)
         old = db.scalar(select(Job).where(Job.user_id==user,Job.request_id==body.request_id))
         if old:
+            if old.replaces_diary_id:
+                raise HTTPException(409, '다른 작품 수정에 사용한 요청입니다.')
             return job_json(old)
         source_after = source_end = None
         through = None  # 이전 앱의 요청은 범위를 임의로 소비하지 않습니다.
@@ -326,6 +363,54 @@ def create_job(body: JobInput,user: UserId):
             raise HTTPException(409,'이미 그림일기를 생성하고 있습니다. 완료 후 다시 시도해 주세요.')
         return job_json(row)
 
+@app.get('/diaries/{diary_id}/edit')
+def artwork_edit(diary_id: str, user: UserId):
+    with Db() as db:
+        work = owned(db, Diary, diary_id, user)
+        job = owned(db, Job, work.job_id, user)
+        if not job.approved_summary:
+            raise HTTPException(409, '이 작품의 승인 내용이 삭제되어 수정할 수 없습니다.')
+        return {'id': work.id, 'title': work.title, 'approved_summary': job.approved_summary}
+
+
+@app.post('/diaries/{diary_id}/revise', status_code=202)
+def revise_artwork(diary_id: str, body: ArtworkRevisionInput, user: UserId):
+    instruction = clean_art_story(body.edit_instruction)
+    if not instruction:
+        raise HTTPException(422, '그림에서 변경할 부분을 입력해 주세요.')
+    with Db() as db:
+        lock_account(db, user)
+        prior = db.scalar(select(Job).where(Job.user_id == user, Job.request_id == body.request_id))
+        if prior:
+            if prior.replaces_diary_id != diary_id:
+                raise HTTPException(409, '다른 작업에 사용한 요청입니다.')
+            previous_instruction = prior.revision_instruction or prior.approved_summary
+            if previous_instruction and previous_instruction != instruction:
+                raise HTTPException(409, '이미 접수한 수정 요청입니다. 진행 상태를 확인해 주세요.')
+            return job_json(prior)
+        work = owned(db, Diary, diary_id, user)
+        source = owned(db, Job, work.job_id, user)
+        if not source.approved_summary:
+            raise HTTPException(409, '이 작품의 승인 내용이 삭제되어 수정할 수 없습니다.')
+        source_path = DATA/'images'/work.image_file
+        if source_path.resolve().parent != (DATA/'images').resolve() or not source_path.is_file():
+            raise HTTPException(409, '원본 이미지가 없어 수정할 수 없습니다.')
+        row = Job(id=uid(), user_id=user, session_id=source.session_id, request_id=body.request_id,
+            approved_summary=source.approved_summary, revision_instruction=instruction, replaces_diary_id=work.id,
+            source_through=source.source_through, source_after=source.source_after, source_end=source.source_end,
+            gender_snapshot=db.get(User, user).gender)
+        try:
+            db.add(row)
+            db.flush()
+            db.add(ActiveJob(user_id=user, job_id=row.id))
+            db.flush()
+            limit(user, 'image', IMAGE_REQUESTS_PER_HOUR, 3600, db=db)
+            db.commit()
+        except IntegrityError:
+            raise HTTPException(409, '진행 중인 그림 작업이 있습니다. 완료 후 수정해 주세요.')
+        return job_json(row)
+
+
 @app.get('/jobs')
 def jobs(user: UserId):
     with Db() as db:
@@ -338,6 +423,13 @@ def retry_job(job_id: str,user: UserId):
         row = owned(db,Job,job_id,user)
         if row.status != 'failed' or row.attempts>=MAX_JOB_ATTEMPTS or not row.approved_summary:
             raise HTTPException(409,'재시도할 수 없습니다. 새 그림일기를 요청해 주세요.')
+        if row.replaces_diary_id:
+            source = owned(db, Diary, row.replaces_diary_id, user)
+            if not db.get(Job, source.job_id).approved_summary:
+                raise HTTPException(409, '원본의 승인 내용이 삭제되어 재시도할 수 없습니다.')
+            path = DATA/'images'/source.image_file
+            if path.resolve().parent != (DATA/'images').resolve() or not path.is_file():
+                raise HTTPException(409, '원본 이미지가 없어 재시도할 수 없습니다.')
         db.add(ActiveJob(user_id=user,job_id=row.id))
         row.status='queued'
         row.stage='queued'

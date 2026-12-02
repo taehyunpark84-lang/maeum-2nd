@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DiscussionController } from "../src/features/discussion/controller";
-import { createLocalDiscussionService } from "../src/features/discussion/localService";
+import {
+  createLocalDiscussionService,
+  DISCUSSION_LOCAL_KEY,
+} from "../src/features/discussion/localService";
 import { createNetworkDiscussionService } from "../src/features/discussion/networkService";
 import {
   PANEL_IDS,
@@ -181,7 +184,7 @@ test("returning mid-cycle resumes remaining speakers without a continue button o
   reopened.dispose();
 });
 
-test("reminder toggle persists, invalidates an in-flight generation and affects the following reply", async () => {
+test("legacy reminder toggle keeps reminders enabled during and after an in-flight reply", async () => {
   const { storage, service } = fixture();
   let release!: () => void;
   let pending = false;
@@ -212,7 +215,7 @@ test("reminder toggle persists, invalidates an in-flight generation and affects 
   assert.equal(await controller.selectPanel("sadness"), true);
   await settled(controller);
   assert.equal(flags[0], true);
-  assert.equal(flags.at(-1), false);
+  assert.equal(flags.at(-1), true);
   assert.equal(
     controller.getSnapshot().session?.messages.length,
     COUNCIL_STEPS,
@@ -221,12 +224,29 @@ test("reminder toggle persists, invalidates an in-flight generation and affects 
     protocolVersion: 2,
     delayMs: 0,
   });
-  assert.equal((await restored.settings()).reminder_enabled, false);
+  assert.equal((await restored.settings()).reminder_enabled, true);
   assert.equal(await controller.saveReminder(true), true);
   assert.equal(
     controller.getSnapshot().session?.messages.length,
     COUNCIL_STEPS,
   );
+  controller.dispose();
+});
+
+test("old stored false reminders are enabled while history preferences survive", async () => {
+  const { storage, service } = fixture();
+  await service.saveSettings({ show_history: true });
+  const old = JSON.parse((await storage.getItem(DISCUSSION_LOCAL_KEY))!);
+  old.settings.reminder_enabled = false;
+  await storage.setItem(DISCUSSION_LOCAL_KEY, JSON.stringify(old));
+  assert.deepEqual(await service.settings(), {
+    show_history: true,
+    reminder_enabled: true,
+  });
+  const controller = new DiscussionController(service, 0);
+  await controller.reload();
+  assert.equal(controller.getSnapshot().reminderEnabled, true);
+  assert.equal(controller.getSnapshot().showHistory, true);
   controller.dispose();
 });
 
@@ -246,7 +266,7 @@ test("new council requests use v2 protocol, and reminder settings travel to the 
       return new Response(
         JSON.stringify(
           String(url).includes("settings")
-            ? { show_history: false, reminder_enabled: false }
+            ? { show_history: false, reminder_enabled: true }
             : draft,
         ),
         { status: 200 },
@@ -262,9 +282,9 @@ test("new council requests use v2 protocol, and reminder settings travel to the 
   await network.saveSettings({ show_history: false, reminder_enabled: false });
   assert.deepEqual(requests[1].body, {
     show_history: false,
-    reminder_enabled: false,
+    reminder_enabled: true,
   });
-  assert.equal((await network.settings()).reminder_enabled, false);
+  assert.equal((await network.settings()).reminder_enabled, true);
   assert.ok(requests[2].url.endsWith("?protocol_version=2"));
 });
 
