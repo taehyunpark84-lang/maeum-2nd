@@ -12,10 +12,12 @@ from .limits import limit
 from .config import DATA
 
 class NoStoreJSONResponse(JSONResponse):
-    def __init__(self, *args, **kwargs):
-        headers = dict(kwargs.pop('headers', None) or {})
+    def __init__(self, content, status_code: int = 200, headers=None, media_type=None, background=None):
+        # FastAPI inspects the explicit status_code default when building OpenAPI.
+        headers = dict(headers or {})
         headers['Cache-Control'] = 'private, no-store'
-        super().__init__(*args, headers=headers, **kwargs)
+        super().__init__(content, status_code=status_code, headers=headers,
+                         media_type=media_type, background=background)
 
 router = APIRouter(tags=['community'], default_response_class=NoStoreJSONResponse)
 UserId = Annotated[str, Depends(current_user)]
