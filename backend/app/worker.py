@@ -11,7 +11,10 @@ from sqlalchemy import select, update, delete, or_, and_
 from .db import Db, Job, ActiveJob, Diary, Conversation, uid
 from .config import DATA
 from .tuning import JOB_LEASE_SECONDS, MAX_JOB_ATTEMPTS
-from .ai import plan_art, draw, describe_art, ArtPlan
+from .ai import plan_art, draw, edit_image, describe_art, ArtPlan
+from .art_edits import IMAGE_EDIT_VERSION
+from .data_actions import lock_account, remove_artwork_rows, cleanup_artwork_file
+from .shared_history import acquire_turn, release_turn
 
 # 각 슬롯은 기획부터 최종 저장까지 한 작업만 맡습니다. 대기 작업을 미리 claim하지 않습니다.
 MAX_CONCURRENT_JOBS = 8
@@ -50,7 +53,25 @@ async def generate(job_id, owner):
         raise RuntimeError('작업 소유권이 변경되었습니다.')
     if job.attempts > MAX_JOB_ATTEMPTS:
         raise RuntimeError('자동 복구 횟수 초과')
-    if job.plan:
+    original_path = None
+    if job.replaces_diary_id:
+        with Db() as db:
+            original = db.get(Diary, job.replaces_diary_id)
+            if not original or original.user_id != job.user_id:
+                raise RuntimeError('수정할 원본 작품을 찾을 수 없습니다.')
+            source = db.get(Job, original.job_id)
+            if not source or source.user_id != job.user_id or not source.approved_summary:
+                raise RuntimeError('원본 작품의 승인 내용을 찾을 수 없습니다.')
+        original_path = DATA/'images'/original.image_file
+        if original_path.resolve().parent != (DATA/'images').resolve() or not original_path.is_file():
+            raise RuntimeError('원본 이미지가 없어 수정할 수 없습니다.')
+        # Existing queued revisions stored their request in approved_summary.
+        instruction = job.revision_instruction or job.approved_summary
+        plan = ArtPlan(title=original.title, poem=original.poem, interpretation='',
+            image_prompt=instruction, image_edit_version=IMAGE_EDIT_VERSION)
+        patch_job(job_id, owner, stage='writing', plan=plan.model_dump_json(),
+            approved_summary=source.approved_summary, revision_instruction=instruction)
+    elif job.plan:
         plan = ArtPlan.model_validate_json(job.plan)
     else:
         patch_job(job_id, owner, stage='writing')
@@ -59,9 +80,11 @@ async def generate(job_id, owner):
     patch_job(job_id, owner, stage='drawing')
     image_dir = DATA/'images'
     image_dir.mkdir(exist_ok=True)
-    target = image_dir/f'{job_id}.png'
+    # A separate cache name prevents old text-only regeneration files from being reused.
+    target = image_dir/(f'{job_id}-{IMAGE_EDIT_VERSION}.png' if job.replaces_diary_id else f'{job_id}.png')
     if not target.exists():
-        content = await draw(job.user_id, plan.image_prompt)
+        content = (await edit_image(job.user_id, original_path.read_bytes(), plan.image_prompt)
+                   if original_path else await draw(job.user_id, plan.image_prompt))
         temporary = image_dir/f'{job_id}.{owner}.tmp'
         try:
             temporary.write_bytes(content)
@@ -80,16 +103,42 @@ async def generate(job_id, owner):
         place = db.get(Conversation, job.session_id).place_id
     explanation = await describe_art(job.user_id, place, plan, target.read_bytes())
     patch_job(job_id, owner, stage='saving')
-    with Db() as db:
-        # 완료 표시, 일기 생성, 사용자 잠금 해제를 한 트랜잭션으로 묶습니다.
-        result = db.execute(update(Job).where(Job.id==job_id, Job.lease_owner==owner,
-            Job.status=='running').values(status='completed', stage='completed', updated=time.time()))
-        if result.rowcount:
+    turn = None
+    cleanup_file = None
+    try:
+        if job.replaces_diary_id:
+            # Wait for an active chat before forgetting the old artwork/memory.
+            while turn is None:
+                turn = acquire_turn(job.user_id, 150)
+                if turn is None:
+                    await asyncio.sleep(.25)
+        with Db() as db:
+            if job.replaces_diary_id:
+                lock_account(db, job.user_id)
+            result = db.execute(update(Job).where(Job.id==job_id, Job.lease_owner==owner,
+                Job.status=='running').values(status='completed', stage='completed', updated=time.time()))
+            if not result.rowcount:
+                raise RuntimeError('작업 소유권이 변경되었습니다.')
             if not db.scalar(select(Diary).where(Diary.job_id==job_id)):
+                if job.replaces_diary_id:
+                    original = db.get(Diary, job.replaces_diary_id)
+                    if not original or original.user_id != job.user_id:
+                        raise RuntimeError('수정할 원본 작품을 찾을 수 없습니다.')
+                    cleanup_file = remove_artwork_rows(db, original, job.user_id)
                 db.add(Diary(user_id=job.user_id, job_id=job_id, title=plan.title, poem=plan.poem,
                     interpretation=explanation, image_file=target.name))
             db.execute(delete(ActiveJob).where(ActiveJob.job_id==job_id))
             db.commit()
+        cleanup_artwork_file(cleanup_file)
+        if job.replaces_diary_id:
+            legacy_file = f'{job_id}.png'
+            with Db() as db:
+                referenced = db.scalar(select(Diary.id).where(Diary.image_file == legacy_file).limit(1))
+            if not referenced:
+                cleanup_artwork_file(legacy_file)
+    finally:
+        if turn:
+            release_turn(job.user_id, turn)
 
 
 async def process(job_id, owner):

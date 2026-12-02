@@ -6,9 +6,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Button, Copy, styles } from "../components/ui";
 import {
   api,
+  ApiError,
   API_URL,
   authHeaders,
   restoreToken,
+  saveToken,
   type Account,
 } from "../services/api";
 import { useStore } from "../storage/store";
@@ -19,7 +21,7 @@ import { createLocalDiscussionService } from "../features/discussion/localServic
 const local = process.env.EXPO_PUBLIC_APP_MODE === "mock";
 
 export default function DiscussionRoute() {
-  const { state } = useStore();
+  const { state, update } = useStore();
   const [account, setAccount] = useState<Account | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!local);
@@ -96,6 +98,23 @@ export default function DiscussionRoute() {
       service={service}
       nickname={local ? state.settings.nickname : account!.nickname}
       onNavigate={navigate}
+      onLogout={async () => {
+        if (local)
+          update((current) => ({
+            ...current,
+            settings: { ...current.settings, nickname: "" },
+          }));
+        else {
+          try {
+            await api("/auth/logout", "POST");
+          } catch (e) {
+            if (!(e instanceof ApiError && e.status === 401)) throw e;
+          }
+          await saveToken("");
+          setAccount(null);
+        }
+        navigate("places");
+      }}
     />
   );
 }

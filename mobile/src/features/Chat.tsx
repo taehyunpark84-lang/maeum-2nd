@@ -26,6 +26,7 @@ import { Button, Copy, IconButton, Sheet, styles } from "../components/ui";
 import { Sound } from "../components/Sound";
 import { AmbientGlow, type GlowStatus } from "../components/AmbientGlow";
 import { useStore } from "../storage/store";
+import ChatEmotionSetting from "./online/ChatEmotionSetting";
 import { ChatService, id, now } from "../services/mock";
 import type { Message, Session } from "../types";
 
@@ -400,6 +401,15 @@ export default function Chat({
                   })
                 }
               />
+              <Button
+                label="배경만 보기"
+                secondary
+                onPress={() => {
+                  setScenery(true);
+                  setGlowOpen(false);
+                }}
+              />
+              <ChatEmotionSetting />
               <Button
                 label="완료"
                 color={p.color}

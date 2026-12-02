@@ -1,5 +1,6 @@
 """서버 설정. API 키는 backend/.env에서만 읽습니다. 앱에는 전달하지 않습니다."""
 import os
+import math
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -22,3 +23,11 @@ EMOTION_TIMEOUT = float(os.getenv('EMOTION_TIMEOUT', '8'))
 EMOTION_MIN_CONFIDENCE = float(os.getenv('EMOTION_MIN_CONFIDENCE', '0.7'))
 EMOTION_ART_HINT = os.getenv('EMOTION_ART_HINT', '1') == '1'
 
+# Separate from artwork classification; fail at startup for invalid configuration.
+# CHAT_EMOTION_MIN_CONFIDENCE from older .env files is intentionally ignored.
+CHAT_EMOTION_TIMEOUT = float(os.getenv('CHAT_EMOTION_TIMEOUT', '2'))
+CHAT_EMOTION_JUDGMENT_TIMEOUT = float(os.getenv('CHAT_EMOTION_JUDGMENT_TIMEOUT', '12'))
+for name, value in [('CHAT_EMOTION_TIMEOUT', CHAT_EMOTION_TIMEOUT),
+                    ('CHAT_EMOTION_JUDGMENT_TIMEOUT', CHAT_EMOTION_JUDGMENT_TIMEOUT)]:
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f'{name} must be finite and positive')

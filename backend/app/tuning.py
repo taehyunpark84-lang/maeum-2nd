@@ -10,6 +10,7 @@ PROMPT_VERSION = 'persona-2026-11-24-v4'
 TEXT_PROFILES = {
     # max_output_tokens에는 추론 토큰도 포함되므로 너무 낮게 지정하지 마세요.
     'chat': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'text': {'verbosity': 'low'}, 'max_output_tokens': 2200},
+    'chat_emotion': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 700},
     'summary': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 2600},
     'art': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 4000},
 }

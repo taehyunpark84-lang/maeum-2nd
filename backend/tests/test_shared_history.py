@@ -56,7 +56,7 @@ def test_all_spaces_share_history_and_preserve_origin(person, monkeypatch):
     original = add_message(forest, '강아지 두부와 산책했어')
     add_message(forest, '토리의 답변', 'assistant')
     calls = []
-    async def chat(user, place, history):
+    async def chat(user, place, history, **kwargs):
         calls.append((user, place, history))
         yield f'{place}의 답변'
     monkeypatch.setattr(main.ai, 'stream_chat', chat)
@@ -98,7 +98,7 @@ def test_actual_stream_blocks_other_space_and_work_until_finished(person, monkey
     completed_work(person, forest)
     started = threading.Event()
     finish = threading.Event()
-    async def slow_chat(*args):
+    async def slow_chat(*args, **kwargs):
         started.set()
         while not finish.is_set():
             await asyncio.sleep(0.01)
@@ -127,7 +127,7 @@ def test_failure_releases_lock_and_retry_after_space_switch(person, monkeypatch)
     import app.main as main
     forest, temple = enter('forest'), enter('temple')
     completed_work(person, forest)
-    async def broken(*args):
+    async def broken(*args, **kwargs):
         raise RuntimeError('검증 실패 응답')
         yield ''
     payload = {'request_id':uid(), 'text':'재시도할 내용'}
@@ -205,7 +205,7 @@ def test_stream_disconnect_releases_lock_and_allows_artwork(person, monkeypatch)
     import app.main as main
     forest, temple = enter('forest'), enter('temple')
     completed_work(person, forest)
-    async def partial(*args):
+    async def partial(*args, **kwargs):
         yield '아직 작성 중'
         await asyncio.sleep(30)
     monkeypatch.setattr(main.ai, 'stream_chat', partial)
@@ -213,7 +213,8 @@ def test_stream_disconnect_releases_lock_and_allows_artwork(person, monkeypatch)
         response = await main.chat(forest, main.ChatInput(request_id=uid(), text='연결 중단 검증'), person)
         iterator = response.body_iterator
         first = await anext(iterator)
-        assert json.loads(first)['type'] == 'delta'
+        assert json.loads(first)['type'] == 'emotion_reference'
+        assert json.loads(await anext(iterator))['type'] == 'delta'
         await iterator.aclose()
     asyncio.run(disconnect())
     with Db() as db:

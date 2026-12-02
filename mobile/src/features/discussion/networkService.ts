@@ -162,10 +162,14 @@ export function createNetworkDiscussionService(
         ),
       ),
     saveSettings: async (value) => {
-      const saved = settings(await request("/settings", "PATCH", value));
+      const patch =
+        connection.protocolVersion === 2
+          ? { ...value, reminder_enabled: true }
+          : value;
+      const saved = settings(await request("/settings", "PATCH", patch));
       if (
         value.reminder_enabled !== undefined &&
-        saved.reminder_enabled !== value.reminder_enabled
+        saved.reminder_enabled !== patch.reminder_enabled
       )
         throw new Error(
           "서버에서 리마인더 설정을 확인하지 못했어요. 서버 업데이트 후 다시 시도해 주세요.",

@@ -33,6 +33,18 @@ import {
   type Account,
 } from "../../services/api";
 import { splitChatDisplay } from "../../services/chatDisplay";
+import type {
+  AccountSettings,
+  ProfileState,
+  ProfilePatch,
+} from "../../services/accountSettings";
+import { type RecentEmotion } from "../../services/chatEmotion";
+import {
+  rememberReplyEmotion,
+  replyEmotionDebugText,
+  type ReplyEmotions,
+} from "../../services/replyEmotionDebug";
+import ChatEmotionSetting from "./ChatEmotionSetting";
 import ChatArtwork from "./ChatArtwork";
 import ChatReply from "./ChatReply";
 import { Ionicons } from "@expo/vector-icons";
@@ -84,7 +96,8 @@ function AssistantBubble({
 export default function OnlineChat({
   session,
   account,
-  onProfileChange,
+  profileControl,
+  profileState,
   imageScope,
   onBack,
   onDiary,
@@ -95,10 +108,12 @@ export default function OnlineChat({
   poemFont,
   onHistoryCleared,
   onDeleteArtwork,
+  onEditArtwork,
 }: {
   session: OnlineSession;
   account: Account;
-  onProfileChange: (account: Account) => void;
+  profileControl: AccountSettings;
+  profileState: ProfileState;
   imageScope: string;
   onBack: () => void;
   onDiary: () => void;
@@ -109,6 +124,7 @@ export default function OnlineChat({
   poemFont?: string;
   onHistoryCleared: (session: OnlineSession) => void;
   onDeleteArtwork: (id: string) => Promise<void>;
+  onEditArtwork: (id: string) => void;
 }) {
   const [entryThrough, setEntryThrough] = useState<number | null>(null);
   const [browsingHistory, setBrowsingHistory] = useState(false);
@@ -116,8 +132,15 @@ export default function OnlineChat({
   const dragStartY = useRef(0);
   const draggingToLatest = useRef(false);
   const [chatHeight, setChatHeight] = useState(0);
-  const [savingProfile, setSavingProfile] = useState(false);
+  const savingProfile =
+    profileState.busy ||
+    !["ready", "unsupported"].includes(profileState.status);
   const [profileError, setProfileError] = useState("");
+  const [recentEmotion, setRecentEmotion] = useState<RecentEmotion | null>(
+    null,
+  );
+  const [replyEmotions, setReplyEmotions] = useState<ReplyEmotions>({});
+  const attempt = useRef(0);
   const [deleting, setDeleting] = useState(false);
   const messageVersion = useRef(0);
   const [messages, setMessages] = useState<OnlineMessage[]>([]);
@@ -130,6 +153,12 @@ export default function OnlineChat({
     null,
   );
   const [status, setStatus] = useState("");
+  const showEmotionDebug = account.chat_emotion_reference_enabled === true;
+  const activeDebugText = replyEmotionDebugText(
+    recentEmotion,
+    showEmotionDebug && (sending || !!failed),
+  );
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scenery, setScenery] = useState(false);
   const [delivering, setDelivering] = useState(false);
@@ -211,11 +240,33 @@ export default function OnlineChat({
     // reload는 세션별 마운트에서 고정된 주소를 사용합니다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id, loading, sending, failed]);
+  useEffect(() => {
+    if (settingsOpen) void profileControl.refresh();
+  }, [settingsOpen, profileControl]);
   async function send() {
     if (locked.current || loading) return;
     const pending = failed || { text: input.trim(), id: requestId() };
     if (!pending.text) return;
     locked.current = true;
+    const setting = profileControl.snapshot();
+    if (!setting) {
+      locked.current = false;
+      setError(
+        "채팅 감정 참고 설정을 확인 중입니다. 설정 메뉴에서 재확인 후 다시 전송해 주세요.",
+      );
+      return; // draft and retry body are preserved; never auto-send
+    }
+    const attemptId = ++attempt.current;
+    const current = () =>
+      mounted.current &&
+      attemptId === attempt.current &&
+      profileControl.isCurrent(setting);
+    let responseEmotion: RecentEmotion = {
+      phase: "pending",
+      enabled: setting.enabled,
+    };
+    let replyId: number | undefined;
+    setRecentEmotion(responseEmotion);
     setSending(true);
     setError("");
     setDraft("");
@@ -235,29 +286,67 @@ export default function OnlineChat({
     atBottom.current = true;
     userHasScrolled.current = false;
     setBrowsingHistory(false);
+    let responseCompleted = false;
     try {
-      await streamChat(session.id, pending.text, pending.id, (event) => {
-        if (!mounted.current) return;
-        if (event.type === "delta") {
-          setStatus("");
-          setDraft((text) => text + event.text);
-        }
-        if (event.type === "stage") setStatus(event.text || "");
-      });
+      await streamChat(
+        session.id,
+        pending.text,
+        pending.id,
+        (event) => {
+          if (!current()) return;
+          if (
+            event.type === "emotion_reference" &&
+            event.session_id === session.id &&
+            event.request_id === pending.id
+          ) {
+            responseEmotion = {
+              phase: "pending",
+              enabled: setting.enabled,
+              event,
+            };
+            setRecentEmotion(responseEmotion);
+          }
+          if (event.type === "done") replyId = event.message?.id;
+          if (event.type === "delta") {
+            setStatus("");
+            setDraft((text) => text + event.text);
+          }
+          if (event.type === "stage") setStatus(event.text || "");
+        },
+        setting.enabled,
+      );
+      if (!current()) return;
+      responseCompleted = true;
+      const completedEmotion: RecentEmotion = {
+        ...responseEmotion,
+        phase: "done",
+      };
+      setRecentEmotion(completedEmotion);
+      if (replyId !== undefined) {
+        const messageId = replyId;
+        setReplyEmotions((cache) =>
+          rememberReplyEmotion(cache, messageId, completedEmotion),
+        );
+      }
       await reload();
-      if (mounted.current) {
+      if (current()) {
         setDraft("");
         setFailed(null);
       }
     } catch (e) {
-      if (mounted.current) {
+      profileControl.handleAuthError(e, setting);
+      if (current()) {
+        if (!responseCompleted)
+          setRecentEmotion((value) =>
+            value ? { ...value, phase: "failed" } : value,
+          );
         setFailed(pending);
         setError(e instanceof Error ? e.message : "응답 실패");
         setDraft("");
       }
     } finally {
       locked.current = false;
-      if (mounted.current) {
+      if (current()) {
         setSending(false);
         setStatus("");
       }
@@ -268,21 +357,8 @@ export default function OnlineChat({
     entryThrough ?? Number.MAX_SAFE_INTEGER,
     account.show_history,
   );
-  async function saveProfile(
-    patch: Partial<Pick<Account, "gender" | "show_history">>,
-  ) {
-    if (savingProfile) return;
-    setSavingProfile(true);
-    setProfileError("");
-    try {
-      const next = await api<Account>("/me", "PATCH", patch);
-      if (mounted.current) onProfileChange(next);
-    } catch {
-      if (mounted.current)
-        setProfileError("설정을 저장하지 못했습니다. 다시 시도해 주세요.");
-    } finally {
-      if (mounted.current) setSavingProfile(false);
-    }
+  async function saveProfile(patch: ProfilePatch) {
+    await profileControl.save(patch);
   }
   function renderMessage(message: OnlineMessage) {
     return message.role === "assistant" ? (
@@ -296,7 +372,10 @@ export default function OnlineChat({
               imageScope={imageScope}
               viewport={imageViewport}
               poemFont={poemFont}
-              deleteDisabled={sending || delivering || deleting || reviewing}
+              deleteDisabled={
+                sending || delivering || deleting || reviewing || generationBusy
+              }
+              onEdit={() => onEditArtwork(message.artwork!.id)}
               onDelete={() => confirmArtworkDelete(message.artwork!)}
             />
           </AssistantBubble>
@@ -307,7 +386,13 @@ export default function OnlineChat({
           {message.artwork ? (
             <Copy>{message.artwork.interpretation}</Copy>
           ) : (
-            <ChatReply text={message.text} />
+            <ChatReply
+              text={message.text}
+              debugText={replyEmotionDebugText(
+                replyEmotions[message.id],
+                showEmotionDebug,
+              )}
+            />
           )}
         </AssistantBubble>
       </View>
@@ -396,6 +481,8 @@ export default function OnlineChat({
       );
       if (mounted.current) {
         setMessages([]);
+        setReplyEmotions({});
+        setRecentEmotion(null);
         setInput("");
         setFailed(null);
         setSettingsOpen(false);
@@ -588,13 +675,22 @@ export default function OnlineChat({
                     </AssistantBubble>
                   )}
                   {display.current.map(renderMessage)}
-                  {(draft || status || loading) && (
+                  {(draft ||
+                    status ||
+                    loading ||
+                    (failed && activeDebugText)) && (
                     <AssistantBubble avatar={place.avatar}>
-                      {draft ? (
-                        <ChatReply text={draft} streaming />
-                      ) : (
-                        <Copy>{status || "기록을 불러오고 있어요…"}</Copy>
-                      )}
+                      <ChatReply
+                        text={
+                          draft ||
+                          status ||
+                          (failed
+                            ? "답변을 받지 못했습니다. 같은 메시지로 재시도해 주세요."
+                            : "기록을 불러오고 있어요…")
+                        }
+                        streaming={!!draft}
+                        debugText={activeDebugText}
+                      />
                     </AssistantBubble>
                   )}
                   {(activeJob || reviewing) && (
@@ -666,6 +762,7 @@ export default function OnlineChat({
                     name={failed ? "refresh" : "send"}
                     label={failed ? "같은 메시지 재시도" : "메시지 전송"}
                     disabled={
+                      !["ready", "unsupported"].includes(profileState.status) ||
                       sending ||
                       delivering ||
                       deleting ||
@@ -809,6 +906,17 @@ export default function OnlineChat({
               setScenery(true);
               setSettingsOpen(false);
             }}
+          />
+          <ChatEmotionSetting
+            control={profileControl}
+            state={profileState}
+            recent={recentEmotion}
+            mock={mock}
+          />
+          <Button
+            label="닫기"
+            secondary
+            onPress={() => setSettingsOpen(false)}
           />
         </Sheet>
       )}

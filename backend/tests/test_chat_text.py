@@ -40,7 +40,7 @@ def test_stream_storage_and_existing_history(person, monkeypatch):
     sid = enter('ocean')
     add_message(sid, LABEL+'\n예전 답변', 'assistant')
     add_message(sid, LABEL, 'user')  # 사용자 원문은 보존
-    async def reply(*args):
+    async def reply(*args, **kwargs):
         for char in LABEL+'\n새 답변':
             yield char
     monkeypatch.setattr(main.ai, 'stream_chat', reply)

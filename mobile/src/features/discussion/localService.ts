@@ -489,7 +489,7 @@ export function createLocalDiscussionService(
     async settings(signal) {
       const settings = clone((await read(signal)).settings);
       return options.protocolVersion === 2
-        ? { ...settings, reminder_enabled: settings.reminder_enabled ?? true }
+        ? { ...settings, reminder_enabled: true }
         : settings;
     },
     saveSettings(value) {
@@ -502,19 +502,11 @@ export function createLocalDiscussionService(
           new LocalDiscussionError(400, "기록 표시 설정이 올바르지 않아요."),
         );
       return mutate((document) => {
-        if (
-          value.reminder_enabled !== undefined &&
-          (document.settings.reminder_enabled ?? true) !==
-            value.reminder_enabled
-        ) {
-          document.sessions
-            .filter(
-              (session) =>
-                session.state === "active" && session.protocol_version === 2,
-            )
-            .forEach((session) => session.revision++);
-        }
-        return (document.settings = { ...document.settings, ...value });
+        return (document.settings = {
+          ...document.settings,
+          ...value,
+          ...(options.protocolVersion === 2 ? { reminder_enabled: true } : {}),
+        });
       });
     },
     async prepare(rawTopic, requestId, signal) {

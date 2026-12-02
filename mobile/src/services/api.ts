@@ -2,7 +2,9 @@ import { fetch as streamingFetch } from "expo/fetch";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import type { PlaceId } from "../types";
+import { readChatStream } from "./chatStream";
 import { STORAGE_PREFIX } from "../config/environment";
+import { notifyLogout } from "./authEvents";
 
 // 주소만 공개 설정입니다. OpenAI 키는 backend/.env에서만 읽습니다.
 export const API_URL = (
@@ -15,6 +17,7 @@ export type Account = {
   ai_mode: string;
   gender: Gender;
   show_history: boolean;
+  chat_emotion_reference_enabled?: boolean;
 };
 export type OnlineSession = { id: string; place_id: PlaceId; created: number };
 export type OnlineMessage = {
@@ -26,6 +29,7 @@ export type OnlineMessage = {
   created: number;
 };
 export type GenerationJob = {
+  replaces_diary_id?: string | null;
   id: string;
   session_id: string;
   status: string;
@@ -69,6 +73,7 @@ export async function saveToken(value: string) {
     else await SecureStore.deleteItemAsync(TOKEN_KEY);
   }
   token = value;
+  if (!value) notifyLogout();
 }
 export class ApiError extends Error {
   constructor(
@@ -111,16 +116,44 @@ export async function api<T>(
 export function requestId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
-export type ChatEvent = {
-  type: "delta" | "stage" | "error" | "done";
-  text?: string;
-  message?: OnlineMessage;
+export type ChatEmotionName =
+  "기쁨" | "분노" | "상처" | "슬픔" | "당황" | "불안";
+export type EmotionReferenceEvent = {
+  type: "emotion_reference";
+  request_id: string;
+  session_id: string;
+  attempt_id?: string;
+  enabled: boolean;
+  threshold: number | null;
+  emotion: string | null;
+  confidence: number | null;
+  included: boolean | null;
+  reason: string;
+  elapsed_ms: number;
+  policy?: "all_scores_v2" | "all_scores_v3";
+  scores?: Record<ChatEmotionName, number> | null;
+  gpt_emotion?: ChatEmotionName | null;
+  judgment_status?:
+    "not_run" | "completed" | "timeout" | "unavailable" | "invalid_result";
+  mismatch?: boolean | null;
+  clarification_required?: boolean;
+  safety_priority?: boolean;
+  emotion_relevant?: boolean | null;
+  clarification_needed?: boolean | null;
 };
+export type ChatEvent =
+  | EmotionReferenceEvent
+  | {
+      type: "delta" | "stage" | "error" | "done";
+      text?: string;
+      message?: OnlineMessage;
+    };
 export async function streamChat(
   sessionId: string,
   text: string,
   id: string,
   onEvent: (event: ChatEvent) => void,
+  emotionEnabled?: boolean,
 ) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 150000);
@@ -130,7 +163,11 @@ export async function streamChat(
       {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ text, request_id: id }),
+        body: JSON.stringify({
+          text,
+          request_id: id,
+          chat_emotion_reference_enabled: emotionEnabled,
+        }),
         signal: controller.signal,
       },
     );
@@ -143,28 +180,9 @@ export async function streamChat(
     }
     const reader = response.body?.getReader();
     if (!reader) throw new Error("스트리밍을 시작할 수 없습니다.");
-    const decoder = new TextDecoder();
-    let pending = "";
-    let completed = false;
-    while (true) {
-      const { value, done } = await reader.read();
-      pending += done
-        ? decoder.decode()
-        : decoder.decode(value, { stream: true });
-      const lines = pending.split("\n");
-      pending = lines.pop() || "";
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const event = JSON.parse(line) as ChatEvent;
-        if (event.type === "error") throw new Error(event.text);
-        if (event.type === "done") completed = true;
-        onEvent(event);
-      }
-      if (done) break;
-    }
-    if (!completed)
-      throw new Error("연결이 끊겼습니다. 같은 메시지로 재시도해 주세요.");
+    await readChatStream(reader, onEvent);
   } finally {
     clearTimeout(timeout);
+    controller.abort();
   }
 }

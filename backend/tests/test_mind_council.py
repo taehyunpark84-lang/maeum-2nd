@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from test_flow import client
 from test_shared_history import person
 from app import ai, mind_council
-from app.db import uid
+from app.db import uid, Db, DiscussionSettings
 
 
 def start():
@@ -63,7 +63,7 @@ def test_full_cycle_waits_for_user_rotates_question_and_preserves_records(person
     assert client.get('/discussions/current').json()['id'] == next_session['id']
 
 
-def test_actual_provider_payload_reminder_on_off_on_for_all_personas(person, monkeypatch):
+def test_actual_provider_payload_reminder_always_on_for_all_personas(person, monkeypatch):
     captured = []
     async def create(**kwargs):
         captured.append(kwargs)
@@ -72,6 +72,9 @@ def test_actual_provider_payload_reminder_on_off_on_for_all_personas(person, mon
     monkeypatch.setattr(ai, 'client', lambda: SimpleNamespace(responses=SimpleNamespace(create=create)))
     session = start()
     settings_url = '/discussions/settings?protocol_version=2'
+    with Db() as db:
+        db.add(DiscussionSettings(user_id=person, show_history=False, reminder_enabled=False))
+        db.commit()
     assert client.get(settings_url).json()['reminder_enabled'] is True
     for _ in range(mind_council.STEPS):
         response = reply(session)
@@ -88,11 +91,11 @@ def test_actual_provider_payload_reminder_on_off_on_for_all_personas(person, mon
             assert payload['input'][-1] == extras[0]
             assert (mind_council.PROMPTS / f'{speaker}.txt').read_text(encoding='utf-8') in payload['instructions']
     assert client.patch('/discussions/settings', json={'show_history': False, 'reminder_enabled': False}).status_code == 200
-    assert client.get(settings_url).json()['reminder_enabled'] is False
+    assert client.get(settings_url).json()['reminder_enabled'] is True
     session = send(session, '최신 답변의 구체적인 조건을 반영해 줘.')
     for _ in range(2):
         session = reply(session).json()
-    assert not any(m['role'] == 'developer' for m in captured[-1]['input'])
+    assert any(m['role'] == 'developer' for m in captured[-1]['input'])
     assert any('최신 답변의 구체적인 조건' in m['content'] for m in captured[-1]['input'])
     assert '슬픔(공감자)' in captured[-1]['instructions']
     client.patch('/discussions/settings', json={'show_history': False, 'reminder_enabled': True})
@@ -101,7 +104,7 @@ def test_actual_provider_payload_reminder_on_off_on_for_all_personas(person, mon
     assert mind_council.reminder('anxiety') in captured[-1]['input'][-1]['content']
 
 
-def test_toggle_invalidates_inflight_reply_and_next_request_uses_new_value(person, monkeypatch):
+def test_legacy_toggle_cannot_disable_or_invalidate_always_on_reminder(person, monkeypatch):
     session = start()
     session = reply(session).json()  # moderator
     started, finish = threading.Event(), threading.Event()
@@ -121,16 +124,16 @@ def test_toggle_invalidates_inflight_reply_and_next_request_uses_new_value(perso
                 assert client.patch('/discussions/settings', json={'show_history': False, 'reminder_enabled': False}).status_code == 200
             finally:
                 finish.set()
-            assert pending.result().status_code == 409
+            assert pending.result().status_code == 200
     latest = client.get('/discussions/current').json()
-    assert latest['messages'] == session['messages']
+    assert len(latest['messages']) == len(session['messages']) + 1
     async def next_value(user, row, history, enabled):
         flags.append(enabled)
         return '새 설정을 반영한 발언'
     monkeypatch.setattr(mind_council, 'next_reply', next_value)
     response = reply(latest)
     assert response.status_code == 200
-    assert flags == [True, False]
+    assert flags == [True, True]
     assert response.json()['messages'][-1]['text'] == '새 설정을 반영한 발언'
 
 

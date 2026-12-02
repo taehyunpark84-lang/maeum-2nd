@@ -106,7 +106,7 @@ def get_settings(user: UserId, protocol_version: int = 1):
         row = db.get(DiscussionSettings, user)
         result = {'show_history':row.show_history if row else False}
         if protocol_version == 2:
-            result['reminder_enabled'] = row.reminder_enabled if row else True
+            result['reminder_enabled'] = True
         return result
 
 
@@ -119,16 +119,8 @@ def update_settings(body: SettingsInput, user: UserId):
             row = DiscussionSettings(user_id=user)
             db.add(row)
         row.show_history = body.show_history
-        if body.reminder_enabled is not None:
-            if row.reminder_enabled != body.reminder_enabled:
-                # Invalidate an in-flight council response so the next displayed
-                # utterance really uses the updated toggle, even across devices.
-                db.execute(update(DiscussionSession).where(
-                    DiscussionSession.user_id == user, DiscussionSession.state == 'active',
-                    DiscussionSession.protocol_version == 2).values(
-                    revision=DiscussionSession.revision + 1, reply_lease_id=None,
-                    reply_lease_until=0, updated=time.time()))
-            row.reminder_enabled = body.reminder_enabled
+        # Compatibility field is accepted, but council persona reminders are always on.
+        row.reminder_enabled = True
         db.commit()
         result = {'show_history':row.show_history}
         if body.reminder_enabled is not None:
@@ -285,7 +277,7 @@ async def reply(session_id: str, body: ReplyInput, user: UserId, request: Reques
         row.reply_lease_until = time.time() + CHAT_TIMEOUT_SECONDS + 15
         snapshot = session_json(db, row)
         settings = db.get(DiscussionSettings, user)
-        reminder_enabled = settings.reminder_enabled if settings else True
+        reminder_enabled = True
         db.commit()
         # ORM row는 세션 종료 후에도 expire_on_commit=False로 읽기만 사용합니다.
     try:
