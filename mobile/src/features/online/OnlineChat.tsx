@@ -44,11 +44,19 @@ import {
   replyEmotionDebugText,
   type ReplyEmotions,
 } from "../../services/replyEmotionDebug";
-import ChatEmotionSetting from "./ChatEmotionSetting";
+import EmotionTag from "./EmotionTag";
+import { DayDivider, MessageTime, firstOfDay } from "./chatTime";
+
 import ChatArtwork from "./ChatArtwork";
 import ChatReply from "./ChatReply";
+import { DrawHintBubble, DrawHintPulse, useDrawHint } from "./DrawHint";
+import ClearHistoryDialog from "./ClearHistoryDialog";
 import { Ionicons } from "@expo/vector-icons";
 import { useImageViewport } from "./ArtworkImage";
+
+// 말풍선 아래 감정 점수 표시. 다시 보고 싶으면 true로 바꾸세요(감정 판단 자체는 계속 동작합니다).
+const SHOW_EMOTION_TAG = false;
+
 
 // 메시지 행은 투명하게 유지하고 작은 말풍선에만 기존 반투명 색을 적용합니다.
 function AssistantBubble({
@@ -148,6 +156,7 @@ export default function OnlineChat({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [entryVisible, setEntryVisible] = useState(false);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState<{ text: string; id: string } | null>(
     null,
@@ -160,6 +169,7 @@ export default function OnlineChat({
   );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
   const [scenery, setScenery] = useState(false);
   const [delivering, setDelivering] = useState(false);
   const locked = useRef(false);
@@ -178,8 +188,20 @@ export default function OnlineChat({
       }
     });
   }
+  function revealEntry() {
+    if (entryVisible) return;
+    // 기록·인사말의 실제 높이와 첫 스크롤 위치를 확정한 뒤 표시합니다.
+    requestAnimationFrame(() => {
+      if (!mounted.current) return;
+      scroll.current?.scrollToEnd({ animated: false });
+      requestAnimationFrame(() => {
+        if (mounted.current) setEntryVisible(true);
+      });
+    });
+  }
   const { state, update } = useStore();
   const place = places[session.place_id];
+  const drawHint = useDrawHint(session.place_id);
   async function reload() {
     const version = messageVersion.current;
     const next = await api<OnlineMessage[]>(`/sessions/${session.id}/messages`);
@@ -244,7 +266,7 @@ export default function OnlineChat({
     if (settingsOpen) void profileControl.refresh();
   }, [settingsOpen, profileControl]);
   async function send() {
-    if (locked.current || loading) return;
+    if (locked.current || loading || !entryVisible) return;
     const pending = failed || { text: input.trim(), id: requestId() };
     if (!pending.text) return;
     locked.current = true;
@@ -306,6 +328,17 @@ export default function OnlineChat({
             };
             setRecentEmotion(responseEmotion);
           }
+          if (event.type === "emotion" && event.emotion) {
+            // 답변을 기다리는 동안 방금 보낸 말풍선 아래에 감정 점수를 먼저 보여 줍니다.
+            const emotion = event.emotion;
+            setMessages((list) => {
+              const index = list.map((m) => m.role).lastIndexOf("user");
+              if (index < 0) return list;
+              const next = [...list];
+              next[index] = { ...next[index], emotion };
+              return next;
+            });
+          }
           if (event.type === "done") replyId = event.message?.id;
           if (event.type === "delta") {
             setStatus("");
@@ -357,10 +390,29 @@ export default function OnlineChat({
     entryThrough ?? Number.MAX_SAFE_INTEGER,
     account.show_history,
   );
+  // 하루의 첫 메시지 위에 날짜를 한 번 보여 줍니다(이전 대화를 불러와도 날짜를 알 수 있게).
+  const dayStarts = firstOfDay([...display.previous, ...display.current]);
   async function saveProfile(patch: ProfilePatch) {
     await profileControl.save(patch);
   }
   function renderMessage(message: OnlineMessage) {
+    const created = message.created;
+    return (
+      <View key={message.id}>
+        {!!created && dayStarts.has(message.id) && (
+          <DayDivider created={created} />
+        )}
+        {renderBubble(message)}
+        {!!created && (
+          <MessageTime
+            created={created}
+            align={message.role === "user" ? "right" : "left"}
+          />
+        )}
+      </View>
+    );
+  }
+  function renderBubble(message: OnlineMessage) {
     return message.role === "assistant" ? (
       <View key={message.id} style={{ gap: 10 }}>
         {message.artwork && (
@@ -402,13 +454,23 @@ export default function OnlineChat({
         style={{
           alignSelf: message.role === "user" ? "flex-end" : "flex-start",
           maxWidth: "90%",
-          backgroundColor: message.role === "user" ? "#E7EEDBD9" : "#FFFCF0D9",
-          paddingHorizontal: 14,
-          paddingVertical: 10,
-          borderRadius: 22,
         }}
       >
-        <Copy>{message.text}</Copy>
+        <View
+          style={{
+            alignSelf: message.role === "user" ? "flex-end" : "flex-start",
+            backgroundColor:
+              message.role === "user" ? "#E7EEDBD9" : "#FFFCF0D9",
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            borderRadius: 22,
+          }}
+        >
+          <Copy>{message.text}</Copy>
+        </View>
+        {SHOW_EMOTION_TAG && message.role === "user" && (
+          <EmotionTag emotion={message.emotion} />
+        )}
       </View>
     );
   }
@@ -450,20 +512,13 @@ export default function OnlineChat({
     }
   }
   function confirmClearHistory() {
-    Alert.alert(
-      "모든 공간 대화를 삭제할까요?",
-      "모든 공간의 대화와 AI 기억을 삭제하고 새 대화를 시작합니다. 이전 내용은 이후 대화·그림 생성에 참고하지 않습니다. 갤러리 작품과 마음 회의는 유지됩니다. 되돌릴 수 없습니다.",
-      [
-        { text: "취소", style: "cancel" },
-        {
-          text: "전체 삭제",
-          style: "destructive",
-          onPress: () => void clearHistory(),
-        },
-      ],
-    );
+    // 설정 창(모달) 위에 확인 창을 겹치면 iOS에서 안 뜰 수 있어, 설정 창을 닫은 뒤 엽니다.
+    setSettingsOpen(false);
+    setTimeout(() => {
+      if (mounted.current) setClearOpen(true);
+    }, 350);
   }
-  async function clearHistory() {
+  async function clearHistory(clearEmotions: boolean) {
     if (locked.current || sending || reviewing || generationBusy) {
       setProfileError(
         "대화나 그림 작업이 진행 중입니다. 완료 후 다시 삭제해 주세요.",
@@ -476,7 +531,8 @@ export default function OnlineChat({
     messageVersion.current++;
     try {
       const result = await api<{ session: OnlineSession }>(
-        `/chat-history?session_id=${encodeURIComponent(session.id)}`,
+        `/chat-history?session_id=${encodeURIComponent(session.id)}` +
+          (clearEmotions ? "&clear_emotions=true" : ""),
         "DELETE",
       );
       if (mounted.current) {
@@ -515,11 +571,19 @@ export default function OnlineChat({
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <View
-            style={[styles.row, { padding: 12, backgroundColor: "#19302480" }]}
+            style={[
+              styles.row,
+              {
+                padding: 12,
+                backgroundColor: "#19302480",
+                zIndex: 10,
+                elevation: 10,
+              },
+            ]}
           >
             <IconButton
               name="chevron-back"
-              label="공간으로 돌아가기"
+              label="대화방 목록으로 돌아가기"
               light
               onPress={onBack}
             />
@@ -555,24 +619,35 @@ export default function OnlineChat({
                 <ActivityIndicator color="#F5DEA5" size="small" />
               </View>
             ) : (
-              <IconButton
-                name={generationBusy ? "hourglass-outline" : "image-outline"}
-                label={generationBusy ? "그림일기 생성 중" : "그림일기 만들기"}
-                light
-                disabled={
-                  generationBusy ||
-                  sending ||
-                  loading ||
-                  !messages.some((m) => m.role === "user")
-                }
-                onPress={onDiary}
-              />
+              <DrawHintPulse active={drawHint.visible}>
+                <IconButton
+                  name={generationBusy ? "hourglass-outline" : "image-outline"}
+                  label={
+                    generationBusy ? "그림일기 생성 중" : "그림일기 만들기"
+                  }
+                  light
+                  disabled={
+                    generationBusy ||
+                    sending ||
+                    loading ||
+                    !messages.some((m) => m.role === "user")
+                  }
+                  onPress={() => {
+                    drawHint.dismiss();
+                    onDiary();
+                  }}
+                />
+              </DrawHintPulse>
             )}
             <IconButton
               name="options-outline"
               label="소리와 빛 설정"
               light
               onPress={() => setSettingsOpen(true)}
+            />
+            <DrawHintBubble
+              visible={drawHint.visible && !scenery}
+              onClose={drawHint.dismiss}
             />
           </View>
           {scenery ? (
@@ -586,6 +661,12 @@ export default function OnlineChat({
             <>
               <ScrollView
                 ref={scroll}
+                style={{ opacity: entryVisible ? 1 : 0 }}
+                pointerEvents={entryVisible ? "auto" : "none"}
+                accessibilityElementsHidden={!entryVisible}
+                importantForAccessibility={
+                  entryVisible ? "auto" : "no-hide-descendants"
+                }
                 onLayout={(event) => {
                   viewportHeight.current = event.nativeEvent.layout.height;
                   setChatHeight(event.nativeEvent.layout.height);
@@ -655,63 +736,65 @@ export default function OnlineChat({
                   scrollToLatest();
                 }}
               >
-                {display.previous.length > 0 && (
-                  <View style={{ gap: 14 }}>
-                    {display.previous.map(renderMessage)}
-                  </View>
+                {!loading && chatHeight > 0 && (
+                  <>
+                    {display.previous.length > 0 && (
+                      <View style={{ gap: 14 }}>
+                        {display.previous.map(renderMessage)}
+                      </View>
+                    )}
+                    <View
+                      onLayout={revealEntry}
+                      style={{
+                        minHeight: browsingHistory
+                          ? 0
+                          : Math.max(0, chatHeight - 16),
+                        justifyContent: "flex-end",
+                        gap: 14,
+                      }}
+                    >
+                      {!display.current.length && (
+                        <AssistantBubble avatar={place.avatar}>
+                          <Copy>{place.greeting}</Copy>
+                        </AssistantBubble>
+                      )}
+                      {display.current.map(renderMessage)}
+                      {(draft ||
+                        status ||
+                        (failed && activeDebugText)) && (
+                        <AssistantBubble avatar={place.avatar}>
+                          <ChatReply
+                            text={
+                              draft ||
+                              status ||
+                              "답변을 받지 못했습니다. 같은 메시지로 재시도해 주세요."
+                            }
+                            streaming={!!draft}
+                            debugText={activeDebugText}
+                          />
+                        </AssistantBubble>
+                      )}
+                      {(activeJob || reviewing) && (
+                        <AssistantBubble avatar={place.avatar}>
+                          <Text
+                            accessibilityLiveRegion="polite"
+                            style={{
+                              color: "#423C33",
+                              fontSize: 13,
+                              lineHeight: 20,
+                            }}
+                          >
+                            {reviewing
+                              ? "그림일기를 위한 대화를 정리하고 있어요…"
+                              : activeJob?.stage === "explaining"
+                                ? "그림과 시가 완성되어 소개할 이야기를 준비하고 있어요."
+                                : "그림과 시를 만들고 있어요. 기다리는 동안 계속 이야기해도 좋아요."}
+                          </Text>
+                        </AssistantBubble>
+                      )}
+                    </View>
+                  </>
                 )}
-                <View
-                  style={{
-                    minHeight: browsingHistory
-                      ? 0
-                      : Math.max(0, chatHeight - 16),
-                    justifyContent: "flex-end",
-                    gap: 14,
-                  }}
-                >
-                  {!display.current.length && !loading && (
-                    <AssistantBubble avatar={place.avatar}>
-                      <Copy>{place.greeting}</Copy>
-                    </AssistantBubble>
-                  )}
-                  {display.current.map(renderMessage)}
-                  {(draft ||
-                    status ||
-                    loading ||
-                    (failed && activeDebugText)) && (
-                    <AssistantBubble avatar={place.avatar}>
-                      <ChatReply
-                        text={
-                          draft ||
-                          status ||
-                          (failed
-                            ? "답변을 받지 못했습니다. 같은 메시지로 재시도해 주세요."
-                            : "기록을 불러오고 있어요…")
-                        }
-                        streaming={!!draft}
-                        debugText={activeDebugText}
-                      />
-                    </AssistantBubble>
-                  )}
-                  {(activeJob || reviewing) && (
-                    <AssistantBubble avatar={place.avatar}>
-                      <Text
-                        accessibilityLiveRegion="polite"
-                        style={{
-                          color: "#423C33",
-                          fontSize: 13,
-                          lineHeight: 20,
-                        }}
-                      >
-                        {reviewing
-                          ? "그림일기를 위한 대화를 정리하고 있어요…"
-                          : activeJob?.stage === "explaining"
-                            ? "그림과 시가 완성되어 소개할 이야기를 준비하고 있어요."
-                            : "그림과 시를 만들고 있어요. 기다리는 동안 계속 이야기해도 좋아요."}
-                      </Text>
-                    </AssistantBubble>
-                  )}
-                </View>
               </ScrollView>
               <View
                 style={{
@@ -767,6 +850,7 @@ export default function OnlineChat({
                       delivering ||
                       deleting ||
                       loading ||
+                      !entryVisible ||
                       (!failed && !input.trim())
                     }
                     light
@@ -907,18 +991,26 @@ export default function OnlineChat({
               setSettingsOpen(false);
             }}
           />
-          <ChatEmotionSetting
-            control={profileControl}
-            state={profileState}
-            recent={recentEmotion}
-            mock={mock}
-          />
+          <Copy muted>
+            감정 분석은 항상 켜져 있어요. 감정 모델 점수가 70% 이상이고 챗봇
+            판단과 일치할 때만 대화에 반영되며, 판단이 다르면 챗봇이 한 번
+            물어봐요.
+          </Copy>
           <Button
             label="닫기"
             secondary
             onPress={() => setSettingsOpen(false)}
           />
         </Sheet>
+      )}
+      {clearOpen && (
+        <ClearHistoryDialog
+          onCancel={() => setClearOpen(false)}
+          onConfirm={(clearEmotions) => {
+            setClearOpen(false);
+            void clearHistory(clearEmotions);
+          }}
+        />
       )}
     </ImageBackground>
   );

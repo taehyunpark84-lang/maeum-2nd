@@ -34,6 +34,8 @@ class User(Base):
     gender: Mapped[str] = mapped_column(String(6), default="male", server_default="male")
     show_history: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     chat_emotion_reference_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # 아이디·비밀번호 찾기용. 예전 회원은 비어 있을 수 있어 내 정보에서 등록합니다.
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True, index=True)
 
 class Login(Base):
     __tablename__ = 'logins'
@@ -60,6 +62,21 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String(16))
     text: Mapped[str] = mapped_column(Text)
     created: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
+
+class MessageEmotion(Base):
+    """사용자 메시지 하나의 감정 판단 기록. 감정 모델·GPT·사용자 확인을 모두 남깁니다."""
+    __tablename__ = 'message_emotions'
+    message_id: Mapped[int] = mapped_column(ForeignKey('messages.id'), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey('conversations.id'), index=True)
+    model_emotion: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    model_confidence: Mapped[float | None] = mapped_column(TIME_FLOAT, nullable=True)
+    model_scores: Mapped[str] = mapped_column(Text, default='{}')   # 6감정 점수 + _top2, _parts
+    gpt_emotion: Mapped[str | None] = mapped_column(String(10), nullable=True)   # '분노' 또는 '당황,분노'
+    status: Mapped[str] = mapped_column(String(20))                  # emotion_rules.decide() 결과
+    final_emotion: Mapped[str | None] = mapped_column(String(10), nullable=True) # 확정 감정, 여러 개면 쉼표
+    ask_options: Mapped[str] = mapped_column(Text, default='[]')     # 물어본 감정
+    created: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
+    updated: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
 
 class ChatLock(Base):
     __tablename__ = 'chat_locks'
@@ -145,6 +162,8 @@ class SharedPost(Base):
     caption: Mapped[str] = mapped_column(Text, default='')
     author_name: Mapped[str] = mapped_column(String(40))
     anonymous: Mapped[bool] = mapped_column(default=True)
+    # 사용자가 '시도 함께 공유하기'를 골랐을 때만, 공유 시점의 시를 복사해 둡니다(그 외에는 비움).
+    poem: Mapped[str | None] = mapped_column(Text, nullable=True)
     created: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
 
 class PostReaction(Base):
@@ -223,4 +242,41 @@ class DiscussionSettings(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), primary_key=True)
     show_history: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
     reminder_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default='1')
+
+class ConsentRecord(Base):
+    """동의 기록(추가만 하고 고치지 않음). 항목별 가장 최근 기록이 현재 상태입니다."""
+    __tablename__ = 'consent_records'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    item: Mapped[str] = mapped_column(String(30))
+    agreed: Mapped[bool] = mapped_column(Boolean)
+    version: Mapped[str] = mapped_column(String(20))
+    created: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
+
+class EmailCode(Base):
+    """비밀번호 재설정 인증번호. 번호 자체는 저장하지 않고 해시만 저장합니다."""
+    __tablename__ = 'email_codes'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    purpose: Mapped[str] = mapped_column(String(20))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    expires: Mapped[float] = mapped_column(TIME_FLOAT)
+    created: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
+
+class EmotionLog(Base):
+    """감정 리포트·상담 알림용 감정 기록부. 대화를 지워도 남도록 메시지를 외래키로 참조하지 않습니다.
+    kind='chat': 확정된 채팅 감정(모델·챗봇 일치 또는 사용자 확인), source_id='m:<세션 id>:<메시지 id>'
+    kind='art' : 그림의 중심 감정, source_id='d:<작품 id>'"""
+    __tablename__ = 'emotion_log'
+    __table_args__ = (UniqueConstraint('kind', 'source_id'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    source_id: Mapped[str] = mapped_column(String(64))
+    session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    emotions: Mapped[str] = mapped_column(String(30))       # '분노' 또는 '분노,불안'
+    created: Mapped[float] = mapped_column(TIME_FLOAT)      # 감정이 나온 메시지·작품의 시각
+    recorded: Mapped[float] = mapped_column(TIME_FLOAT, default=time.time)
 

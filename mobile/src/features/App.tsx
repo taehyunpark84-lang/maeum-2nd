@@ -509,7 +509,9 @@ export default function App() {
               key={key}
               accessibilityRole="tab"
               accessibilityState={{ selected: tab === key }}
-              accessibilityLabel={["공간", "마음", "내 기록", "공감 피드"][i]}
+              accessibilityLabel={
+                ["대화방", "감정회의", "내 기록", "공감 피드"][i]
+              }
               onPress={() => {
                 if (key === "discussion") {
                   router.push("/discussion");
@@ -547,7 +549,7 @@ export default function App() {
                   fontSize: 12,
                 }}
               >
-                {["공간", "마음", "내 기록", "공감 피드"][i]}
+                {["대화방", "감정회의", "내 기록", "공감 피드"][i]}
               </Text>
             </Pressable>
           ),

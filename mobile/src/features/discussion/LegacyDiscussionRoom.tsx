@@ -1,4 +1,5 @@
 import { useRef, useState, type PropsWithChildren } from "react";
+import MainTabBar, { type MainTabKey } from "../../components/MainTabBar";
 import {
   ActivityIndicator,
   FlatList,
@@ -25,7 +26,7 @@ import type {
   DiscussionMessage,
   DiscussionService,
 } from "./types";
-import DiscussionLogout from "./DiscussionLogout";
+import LogoutButton from "../../components/LogoutButton";
 import { useDiscussion } from "./useDiscussion";
 
 const botColors: Record<BotId, { ink: string; pale: string; line: string }> = {
@@ -138,7 +139,7 @@ export default function DiscussionRoom({
 }: {
   service: DiscussionService;
   nickname: string;
-  onNavigate: (tab: "places" | "gallery") => void;
+  onNavigate: (tab: Exclude<MainTabKey, "discussion">) => void;
   onNewCouncil?: () => void;
   onLogout: () => Promise<void>;
 }) {
@@ -220,7 +221,7 @@ export default function DiscussionRoom({
     }
   }
 
-  function navigate(tab: "places" | "gallery") {
+  function navigate(tab: Exclude<MainTabKey, "discussion">) {
     discussion.pause();
     Keyboard.dismiss();
     onNavigate(tab);
@@ -303,13 +304,20 @@ export default function DiscussionRoom({
               <Text style={s.subtitle}>세 가지 시선, 나에게 맞는 생각</Text>
             </View>
             <IconButton
-              name="settings-outline"
+              name="options-outline"
               label="생각방 설정"
               disabled={!ready || locked}
               onPress={() => {
                 discussion.pause();
                 setModal("settings");
               }}
+            />
+            <LogoutButton
+              onBeforeLogout={() => {
+                discussion.pause();
+                Keyboard.dismiss();
+              }}
+              onLogout={onLogout}
             />
           </View>
 
@@ -568,41 +576,12 @@ export default function DiscussionRoom({
               </View>
             </>
           )}
-          <View style={s.tabBar}>
-            {(
-              [
-                { key: "places", title: "공간", icon: "leaf-outline" },
-                {
-                  key: "discussion",
-                  title: "마음",
-                  icon: "chatbubbles-outline",
-                },
-                { key: "gallery", title: "갤러리", icon: "images-outline" },
-              ] as const
-            ).map((tab) => (
-              <Pressable
-                key={tab.key}
-                accessibilityRole="tab"
-                accessibilityLabel={tab.title}
-                accessibilityState={{ selected: tab.key === "discussion" }}
-                style={s.tab}
-                onPress={() => {
-                  if (tab.key !== "discussion") navigate(tab.key);
-                }}
-              >
-                <Ionicons
-                  name={tab.icon}
-                  size={22}
-                  color={tab.key === "discussion" ? colors.green : colors.muted}
-                />
-                <Text
-                  style={[s.tabText, tab.key === "discussion" && s.selectedTab]}
-                >
-                  {tab.title}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <MainTabBar
+            active="discussion"
+            onSelect={(tab) => {
+              if (tab !== "discussion") navigate(tab);
+            }}
+          />
         </KeyboardAvoidingView>
       </SafeAreaView>
 
@@ -707,10 +686,6 @@ export default function DiscussionRoom({
               <View style={s.settingRow}>
                 <View style={s.flex}>
                   <Text style={s.settingTitle}>이전 생각방 대화 표시</Text>
-                  <DiscussionLogout
-                    onLogout={onLogout}
-                    onPause={discussion.pause}
-                  />
                   <Copy muted>
                     페이지 재입장이나 앱 재시작 후에도 이전 메시지를 보여줍니다.
                   </Copy>

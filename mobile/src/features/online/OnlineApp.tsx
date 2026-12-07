@@ -6,6 +6,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import MainTabBar from "../../components/MainTabBar";
+import LogoutButton from "../../components/LogoutButton";
+import MyInfo from "./MyInfo";
+import ConsentGate from "./ConsentGate";
+import EmotionReport from "./EmotionReport";
+import {
+  CounselingSuggestionPopup,
+  useCounselingSuggestion,
+} from "./CounselingSuggestion";
 import {
   ActivityIndicator,
   Alert,
@@ -15,6 +24,7 @@ import {
   ScrollView,
   type ScrollViewInstance,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { Image } from "expo-image";
@@ -68,6 +78,8 @@ export default function OnlineApp() {
   const [shareTitle, setShareTitle] = useState("");
   const [shareCaption, setShareCaption] = useState("");
   const [shareAnonymous, setShareAnonymous] = useState(true);
+  const [sharePoem, setSharePoem] = useState(false);
+  const [sharePoemText, setSharePoemText] = useState("");
   const [feedVersion, setFeedVersion] = useState(0);
   const [historyArt, setHistoryArt] = useState<Artwork | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
@@ -79,6 +91,9 @@ export default function OnlineApp() {
         () => {},
       ),
   );
+  const [reportAccountId, setReportAccountId] = useState<string | null>(null);
+  const reportOpen = !!account && reportAccountId === account.id;
+  const counselingHint = useCounselingSuggestion(account?.id ?? null);
   const profileState = useSyncExternalStore(
     profileControl.subscribe,
     profileControl.getSnapshot,
@@ -94,16 +109,17 @@ export default function OnlineApp() {
     [account?.id],
   );
   const [ready, setReady] = useState(false);
-  const [tab, setTab] = useState<"places" | "feed" | "counseling" | "gallery">(
-    "places",
-  );
+  const [tab, setTab] = useState<
+    "places" | "feed" | "counseling" | "gallery" | "me"
+  >("places");
   useFocusEffect(
     useCallback(() => {
       if (
         routeParams.tab === "gallery" ||
         routeParams.tab === "places" ||
         routeParams.tab === "feed" ||
-        routeParams.tab === "counseling"
+        routeParams.tab === "counseling" ||
+        routeParams.tab === "me"
       )
         setTab(routeParams.tab);
     }, [routeParams.tab]),
@@ -122,7 +138,6 @@ export default function OnlineApp() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [settings, setSettings] = useState(false);
   const [editing, setEditing] = useState<{
     id: string;
     title: string;
@@ -131,6 +146,9 @@ export default function OnlineApp() {
   } | null>(null);
   const [fontsLoaded] = useFonts({ PoemFont: NanumMyeongjo_400Regular });
   const actionLock = useRef(false);
+  // 대화가 짧을 때 안내 창은 방문(세션)마다 한 번만 띄웁니다.
+  const shortNoticeShown = useRef(new Set<string>());
+  const leaving = useRef(false);
   const epoch = useRef(0);
   useEffect(
     () => () => {
@@ -145,13 +163,13 @@ export default function OnlineApp() {
         epoch.current++;
         profileControl.reset();
         setAccount(null);
+        setReportAccountId(null);
         setChat(null);
         setArt(null);
         setHistoryArt(null);
         setPreview(null);
         setEditing(null);
         setShareOpen(false);
-        setSettings(false);
         setArtworks([]);
         setJobs([]);
       }),
@@ -162,6 +180,9 @@ export default function OnlineApp() {
     ["queued", "running"].includes(job.status),
   );
   const generationBusy = !!activeJob || busy;
+  // 이번 방문(대화 세션)에서 접수한 그림 작업: 세션 id -> 작업 id.
+  // 그림을 그린 방은 나갈 때 '그림으로 남길까요?'를 다시 묻지 않습니다(실패한 그림은 제외).
+  const drawnInVisit = useRef(new Map<string, string>());
 
   const refresh = useCallback(async () => {
     const version = epoch.current;
@@ -318,10 +339,18 @@ export default function OnlineApp() {
     const id = chat.id;
     setReviewing(true);
     await perform(async () => {
-      const result = await api<{ summary: string; preview_id: string }>(
-        `/sessions/${id}/preview`,
-        "POST",
-      );
+      let result: { summary: string; preview_id: string };
+      try {
+        result = await api<{ summary: string; preview_id: string }>(
+          `/sessions/${id}/preview`,
+          "POST",
+        );
+      } catch (e) {
+        const message =
+          e instanceof Error ? e.message : "이야기를 준비하지 못했어요.";
+        Alert.alert("그림을 준비하지 못했어요", message, [{ text: "확인" }]);
+        throw e;
+      }
       setPreview({
         sessionId: id,
         previewId: result.preview_id,
@@ -330,6 +359,90 @@ export default function OnlineApp() {
       });
     });
     setReviewing(false);
+  }
+  // 이번 방문에서 아직 그림으로 남기지 않은 사용자 채팅 수(서버 기준)
+  async function artStatus(id: string) {
+    return api<{ user_messages: number; minimum: number }>(
+      `/sessions/${encodeURIComponent(id)}/art-status`,
+    );
+  }
+  // 그림 그리기 버튼: 사용자 채팅이 3개 미만이면 한 번만 안내하고, 다시 누르면 그대로 그립니다.
+  // 화면에는 이전 방문 대화도 보이지만, 그림은 이번 방문 대화로만 그립니다.
+  async function requestDiary() {
+    if (!chat || generationBusy || reviewing) return;
+    const id = chat.id;
+    let status: { user_messages: number; minimum: number } | null = null;
+    try {
+      status = await artStatus(id);
+    } catch {
+      status = null; // 확인에 실패하면 안내 없이 바로 진행합니다.
+    }
+    if (status && status.user_messages === 0) {
+      Alert.alert(
+        "이번 대화가 아직 없어요",
+        "그림은 이번에 방에 들어와서 나눈 대화로 그려요. 이야기를 조금 들려준 뒤 그려 보세요.",
+        [{ text: "확인" }],
+      );
+      return;
+    }
+    if (
+      status &&
+      status.user_messages < status.minimum &&
+      !shortNoticeShown.current.has(id)
+    ) {
+      shortNoticeShown.current.add(id);
+      Alert.alert(
+        "조금 더 이야기해 볼까요?",
+        "조금 더 이야기한 뒤 그려 보세요 더 멋진 그림이 그려질겁니다",
+        [{ text: "확인" }],
+      );
+      return;
+    }
+    await prepareDiary();
+  }
+  // 대화창 나가기: 그림으로 남기지 않은 대화가 충분하면(3개 이상) 한 번 더 물어봅니다.
+  // 그림 그리기를 이미 눌러 접수했다면 남은 대화가 없으므로 묻지 않습니다.
+  async function leaveChat() {
+    if (!chat || leaving.current) return;
+    const id = chat.id;
+    if (activeJob || preview) {
+      setChat(null); // 다른 그림을 만드는 중이면 지금은 새 그림을 접수할 수 없습니다.
+      return;
+    }
+    const drawnJob = drawnInVisit.current.get(id);
+    if (
+      drawnJob &&
+      jobs.find((job) => job.id === drawnJob)?.status !== "failed"
+    ) {
+      setChat(null); // 이번 방문에서 이미 그림을 그렸으면 묻지 않고 나갑니다.
+      return;
+    }
+    leaving.current = true;
+    let status: { user_messages: number; minimum: number } | null = null;
+    try {
+      status = await artStatus(id);
+    } catch {
+      status = null;
+    } finally {
+      leaving.current = false;
+    }
+    if (!status || status.user_messages < status.minimum) {
+      setChat(null);
+      return;
+    }
+    Alert.alert(
+      "이번 대화를 그림으로 남길까요?",
+      "대화창을 나가면 그림과 시를 그리실 수 없습니다",
+      [
+        { text: "계속 대화하기", style: "cancel" },
+        {
+          text: "그냥 나가기",
+          style: "destructive",
+          onPress: () => setChat(null),
+        },
+        { text: "그림으로 남기기", onPress: () => void prepareDiary() },
+      ],
+    );
   }
   async function generate() {
     if (!preview || activeJob) return;
@@ -341,6 +454,7 @@ export default function OnlineApp() {
         request_id: preview.requestId,
       });
       setJobs((current) => [job, ...current.filter((j) => j.id !== job.id)]);
+      drawnInVisit.current.set(preview.sessionId, job.id);
       setPreview(null);
     });
   }
@@ -457,6 +571,8 @@ export default function OnlineApp() {
           title: shareTitle,
           caption: shareCaption,
           anonymous: shareAnonymous,
+          includePoem: sharePoem,
+          poem: sharePoemText,
         }),
       );
       setShareOpen(false);
@@ -489,8 +605,8 @@ export default function OnlineApp() {
           profileControl={profileControl}
           profileState={profileState}
           session={chat}
-          onBack={() => setChat(null)}
-          onDiary={() => void prepareDiary()}
+          onBack={() => void leaveChat()}
+          onDiary={() => void requestDiary()}
           generationBusy={generationBusy}
           activeJob={activeJob}
           reviewing={reviewing}
@@ -510,7 +626,7 @@ export default function OnlineApp() {
       ) : (
         <SafeAreaView style={styles.screen}>
           <View style={[styles.row, { padding: 16 }]}>
-            {!art && <View style={{ width: 46 }} />}
+            {!art && <View style={{ width: 80 }} />}
             <View
               style={{ flex: 1, alignItems: art ? "flex-start" : "center" }}
             >
@@ -533,11 +649,15 @@ export default function OnlineApp() {
                 </>
               )}
             </View>
-            <IconButton
-              name={art ? "close" : "settings-outline"}
-              label={art ? "작품 닫기" : "설정"}
-              onPress={() => (art ? setArt(null) : setSettings(true))}
-            />
+            {art ? (
+              <IconButton
+                name="close"
+                label="작품 닫기"
+                onPress={() => setArt(null)}
+              />
+            ) : (
+              <LogoutButton disabled={busy} onLogout={logout} />
+            )}
           </View>
           <ScrollView
             ref={galleryScroll}
@@ -598,6 +718,8 @@ export default function OnlineApp() {
                     setShareTitle(art.title);
                     setShareCaption("");
                     setShareAnonymous(true);
+                    setSharePoem(false); // 시 공유는 매번 기본 꺼짐
+                    setSharePoemText(art.poem ?? "");
                     setShareOpen(true);
                   }}
                 />
@@ -663,6 +785,17 @@ export default function OnlineApp() {
                     {busy && <ActivityIndicator />}
                   </>
                 )}
+                {tab === "me" && (
+                  <MyInfo
+                    key={account.id}
+                    account={account}
+                    onSaved={(saved) => {
+                      profileControl.activate(saved);
+                      void counselingHint.check();
+                    }}
+                    onOpenReport={() => setReportAccountId(account?.id ?? null)}
+                  />
+                )}
                 {tab === "feed" && (
                   <CommunityFeed
                     key={`${imageScope}-${feedVersion}`}
@@ -678,6 +811,44 @@ export default function OnlineApp() {
                 )}
                 {tab === "gallery" && (
                   <>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="내 감정 리포트 보기"
+                      onPress={() => setReportAccountId(account?.id ?? null)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 12,
+                        padding: 16,
+                        borderRadius: 20,
+                        backgroundColor: "#FFFCF7",
+                      }}
+                    >
+                      <Ionicons
+                        name="calendar-outline"
+                        size={26}
+                        color="#526E46"
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{
+                            fontSize: 16,
+                            fontWeight: "700",
+                            color: "#263D2D",
+                          }}
+                        >
+                          내 감정 리포트
+                        </Text>
+                        <Text style={{ fontSize: 13, color: "#687168" }}>
+                          감정 달력과 육각형으로 매일·매달 마음을 돌아봐요
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={20}
+                        color="#687168"
+                      />
+                    </Pressable>
                     <View
                       style={{
                         alignItems: "center",
@@ -788,74 +959,15 @@ export default function OnlineApp() {
             )}
           </ScrollView>
           {!art && (
-            <View
-              style={[
-                styles.row,
-                {
-                  paddingHorizontal: 4,
-                  paddingVertical: 8,
-                  gap: 0,
-                  backgroundColor: "#FFFCF7",
-                },
-              ]}
-            >
-              {(
-                [
-                  "places",
-                  "discussion",
-                  "feed",
-                  "counseling",
-                  "gallery",
-                ] as const
-              ).map((value, index) => (
-                <Pressable
-                  key={value}
-                  accessibilityRole="tab"
-                  accessibilityLabel={
-                    ["공간", "마음", "작품 피드", "상담", "갤러리"][index]
-                  }
-                  accessibilityState={{ selected: tab === value }}
-                  style={{
-                    flex: 1,
-                    minHeight: 56,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 5,
-                  }}
-                  onPress={() =>
-                    value === "discussion"
-                      ? router.push("/discussion")
-                      : (setTab(value), router.setParams({ tab: value }))
-                  }
-                >
-                  <Ionicons
-                    name={
-                      (
-                        [
-                          "leaf-outline",
-                          "chatbubbles-outline",
-                          "heart-outline",
-                          "people-outline",
-                          "images-outline",
-                        ] as const
-                      )[index]
-                    }
-                    size={23}
-                    color={tab === value ? "#526E46" : "#687168"}
-                  />
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: tab === value ? "#526E46" : "#687168",
-                      fontWeight: tab === value ? "700" : "400",
-                      textAlign: "center",
-                    }}
-                  >
-                    {["공간", "마음", "작품 피드", "상담", "갤러리"][index]}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+            <MainTabBar
+              active={tab}
+              badges={{ counseling: counselingHint.badge }}
+              onSelect={(value) =>
+                value === "discussion"
+                  ? router.push("/discussion")
+                  : (setTab(value), router.setParams({ tab: value }))
+              }
+            />
           )}
         </SafeAreaView>
       )}
@@ -883,8 +995,9 @@ export default function OnlineApp() {
             보입니다.
           </Copy>
           <Copy muted>
-            그림과 아래 제목·설명만 공개합니다. 원본 대화·시·해석은 공유하지
-            않습니다. 선택하지 않은 작품은 비공개로 유지됩니다.
+            그림과 아래 제목·설명만 공개합니다. 시는 아래에서 고를 때만 함께
+            공개되고, 원본 대화·해석은 공유하지 않습니다. 선택하지 않은 작품은
+            비공개로 유지됩니다.
           </Copy>
           <View
             style={{
@@ -915,6 +1028,89 @@ export default function OnlineApp() {
             multiline
             placeholder="작품에 담긴 마음을 소개해 보세요. 비워 두면 그림만 올라가요."
           />
+          {art.poem ? (
+            <View style={{ gap: 8 }}>
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: sharePoem }}
+                accessibilityLabel="시도 함께 공유하기"
+                onPress={() => setSharePoem(!sharePoem)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  minHeight: 44,
+                }}
+              >
+                <Ionicons
+                  name={sharePoem ? "checkbox" : "square-outline"}
+                  size={22}
+                  color={sharePoem ? "#526E46" : "#8A918A"}
+                />
+                <Text style={{ fontSize: 15, color: "#222922" }}>
+                  시도 함께 공유하기
+                </Text>
+              </Pressable>
+              {sharePoem && (
+                <View
+                  style={{
+                    gap: 8,
+                    padding: 14,
+                    borderRadius: 16,
+                    backgroundColor: "#F3F1EA",
+                  }}
+                >
+                  <Text style={{ fontSize: 12, color: "#687168" }}>
+                    공개될 시 · 직접 고칠 수 있어요. 이름이나 장소처럼 나를
+                    알아볼 수 있는 내용은 지우거나 바꿔 주세요. 갤러리의 원래
+                    시는 바뀌지 않아요.
+                  </Text>
+                  <TextInput
+                    accessibilityLabel="공개할 시 수정"
+                    value={sharePoemText}
+                    onChangeText={setSharePoemText}
+                    multiline
+                    maxLength={2000}
+                    editable={!busy}
+                    textAlignVertical="top"
+                    style={{
+                      minHeight: 140,
+                      padding: 12,
+                      borderRadius: 12,
+                      backgroundColor: "#FFFCF7",
+                      borderWidth: 1,
+                      borderColor: "#DAD6CB",
+                      fontFamily: fontsLoaded ? "PoemFont" : undefined,
+                      fontSize: 15,
+                      lineHeight: 24,
+                      color: "#263D2D",
+                    }}
+                  />
+                  {sharePoemText !== art.poem ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setSharePoemText(art.poem ?? "")}
+                      style={{
+                        alignSelf: "flex-end",
+                        minHeight: 36,
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Text style={{ fontSize: 13, color: "#526E46" }}>
+                        원래 시로 되돌리기
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {!sharePoemText.trim() ? (
+                    <Text style={{ fontSize: 12, color: "#B4483F" }}>
+                      비워 두면 원래 시가 그대로 올라가요. 시를 빼려면 위의
+                      체크를 해제해 주세요.
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          ) : null}
           <View style={{ gap: 8 }}>
             <Copy>작성자 표시</Copy>
             <View style={[styles.row, { flexWrap: "wrap" }]}>
@@ -946,8 +1142,10 @@ export default function OnlineApp() {
           }}
         >
           <Copy>
-            이 내용을 확인하고 수정해 주세요. 확인한 내용이 작품의 기준이 되며
-            이후 대화는 이번 작품에 포함되지 않습니다.
+            이번에 방에 들어와서 나눈 대화로 만든 이야기예요. 확인하고 수정해
+            주세요. 확인한 내용이 작품의 기준이 되며 이후 대화는 이번 작품에
+            포함되지 않습니다. 방을 나가면 이 대화로는 그림과 시를 만들 수
+            없어요.
           </Copy>
           <Field
             label="나의 이야기 · 비공개"
@@ -1022,16 +1220,35 @@ export default function OnlineApp() {
           />
         </Sheet>
       )}
-      {settings && (
-        <Sheet onClose={() => setSettings(false)}>
-          <Button
-            label="로그아웃"
-            secondary
-            disabled={busy}
-            onPress={() => void logout()}
-          />
-        </Sheet>
+      {reportOpen && account && (
+        <EmotionReport onClose={() => setReportAccountId(null)} />
       )}
+      {account?.consent_required && (
+        <ConsentGate
+          account={account}
+          onAgreed={(saved) => {
+            profileControl.activate(saved);
+            void counselingHint.check();
+          }}
+          onLogout={() => void logout()}
+        />
+      )}
+      <CounselingSuggestionPopup
+        visible={
+          counselingHint.popup &&
+          !chat &&
+          !reportOpen &&
+          !account?.consent_required
+        }
+        result={counselingHint.result}
+        onLater={counselingHint.snooze}
+        onOpenCounseling={() => {
+          counselingHint.snooze();
+          setArt(null);
+          setTab("counseling");
+          router.setParams({ tab: "counseling" });
+        }}
+      />
     </View>
   );
 }

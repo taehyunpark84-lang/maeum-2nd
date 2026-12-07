@@ -4,15 +4,27 @@ temperature/top_p는 모델별 지원이 달라 기본적으로 보내지 않습
 """
 import os
 
-TEXT_MODEL = os.getenv('TEXT_MODEL', 'gpt-6.1-terra')
-IMAGE_MODEL = os.getenv('IMAGE_MODEL', 'gpt-image-2.6-flare')
+# 일마다 다른 모델을 씁니다. backend/.env에서 바꿀 수 있고, 비워 두면 아래 추천값을 씁니다.
+#   챗봇 답장: 빠르고 자연스러운 글 / 마음 회의·작품(시): 지시를 잘 따르는 상위 모델
+#   감정 판단·요약: 자주 불리거나 뒤에서 하는 일이라 빠르고 싼 모델
+def _model(name, default):
+    return os.getenv(name, '').strip() or default
+
+CHAT_MODEL = _model('CHAT_MODEL', 'gpt-6.1-terra')        # 공간 대화 답장, 토론
+COUNCIL_MODEL = _model('COUNCIL_MODEL', 'gpt-6.1-sol')    # 마음 회의(감정 패널·사회자)
+EMOTION_MODEL = _model('EMOTION_MODEL', 'gpt-6-luna')     # 감정 판단, 감정 질문 대답 해석
+SUMMARY_MODEL = _model('SUMMARY_MODEL', 'gpt-6-luna')     # 대화 요약, 그림 이야기 고르기
+ART_MODEL = _model('ART_MODEL', 'gpt-6.1-sol')            # 그림 계획, 제목·시·해석, 작품 설명
+IMAGE_MODEL = _model('IMAGE_MODEL', 'gpt-image-2.6-sunburst')  # 그림 생성(빠르게 하려면 gpt-image-2.6-flare, 가격 같음)
+TEXT_MODEL = CHAT_MODEL  # 예전 코드 호환용
 PROMPT_VERSION = 'persona-2026-11-24-v4'
 TEXT_PROFILES = {
     # max_output_tokens에는 추론 토큰도 포함되므로 너무 낮게 지정하지 마세요.
-    'chat': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'text': {'verbosity': 'low'}, 'max_output_tokens': 2200},
-    'chat_emotion': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 700},
-    'summary': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 2600},
-    'art': {'model': TEXT_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 4000},
+    'chat': {'model': CHAT_MODEL, 'reasoning': {'effort': 'low'}, 'text': {'verbosity': 'low'}, 'max_output_tokens': 2200},
+    'council': {'model': COUNCIL_MODEL, 'reasoning': {'effort': 'low'}, 'text': {'verbosity': 'low'}, 'max_output_tokens': 2200},
+    'chat_emotion': {'model': EMOTION_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 700},
+    'summary': {'model': SUMMARY_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 2600},
+    'art': {'model': ART_MODEL, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 4000},
 }
 # 토큰 추정은 한국어까지 보수적으로 문자 수로 잡습니다. 정확한 토크나이저로 교체 가능.
 SUMMARY_TRIGGER_CHARS = 14000

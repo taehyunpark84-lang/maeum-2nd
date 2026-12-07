@@ -120,6 +120,45 @@ export function IconButton({
     </Pressable>
   );
 }
+/** 글자로 된 작은 버튼(머리말의 '내 정보'·'로그아웃' 등). 아이콘만으로는 뜻이 잘 안 보일 때 씁니다. */
+export function TextButton({
+  label,
+  onPress,
+  disabled = false,
+  accessibilityLabel,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={{
+        minWidth: 80,
+        minHeight: 40,
+        paddingHorizontal: 12,
+        borderRadius: 20,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "#EEEDE5",
+        opacity: disabled ? 0.4 : 1,
+      }}
+    >
+      <Text
+        numberOfLines={1}
+        style={{ fontSize: 14, fontWeight: "600", color: colors.green }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
 export function Field({ label, ...props }: TextInputProps & { label: string }) {
   return (
     <View style={{ gap: 8 }}>

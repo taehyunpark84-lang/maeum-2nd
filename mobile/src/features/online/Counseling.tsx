@@ -24,7 +24,7 @@ export default function Counseling({
     <>
       <View style={{ gap: 20 }}>
         <Button
-          label="공간으로 돌아가기"
+          label="대화방으로 돌아가기"
           secondary
           icon="chevron-back"
           onPress={onBack}

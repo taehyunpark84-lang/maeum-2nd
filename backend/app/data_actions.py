@@ -2,12 +2,13 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, update, delete
-from .db import (Db, User, Conversation, Message, UserMemory, ArtPreview, Job,
+from .db import (Db, User, Conversation, Message, MessageEmotion, UserMemory, ArtPreview, Job,
                  ActiveJob, Diary, SharedPost, PostReaction, PostComment)
 from .security import current_user
 from .shared_history import acquire_turn, release_turn
 from .config import DATA
 from .thumbnails import thumbnail_path
+from . import emotion_log
 
 router = APIRouter(tags=['private-data'])
 UserId = Annotated[str, Depends(current_user)]
@@ -26,7 +27,8 @@ def deletion_turn(user):
 
 
 @router.delete('/chat-history')
-def clear_chat_history(user: UserId, session_id: str | None = None):
+def clear_chat_history(user: UserId, session_id: str | None = None, clear_emotions: bool = False):
+    """clear_emotions=True면 감정 리포트 기록(emotion_log)도 함께 지웁니다. 기본은 남김."""
     owner = deletion_turn(user)
     try:
         with Db() as db:
@@ -43,8 +45,12 @@ def clear_chat_history(user: UserId, session_id: str | None = None):
                     Job.user_id == user, Job.status.in_(('queued', 'running'))).limit(1))):
                 raise HTTPException(409, '그림 작업이 진행 중입니다. 완료 후 대화를 삭제해 주세요.')
             sessions = select(Conversation.id).where(Conversation.user_id == user)
+            # 감정 기록은 메시지를 참조하므로 먼저 지웁니다.
+            db.execute(delete(MessageEmotion).where(MessageEmotion.session_id.in_(sessions)))
             db.execute(delete(Message).where(Message.session_id.in_(sessions)))
             db.execute(delete(UserMemory).where(UserMemory.user_id == user))
+            if clear_emotions:
+                emotion_log.clear(db, user)
             db.execute(delete(ArtPreview).where(ArtPreview.user_id == user))
             # FK의 출처 세션/완성 작품은 보존하되, 후속 AI가 참고할 과거 입력을 지웁니다.
             # 빈 승인 내용은 과거 작품의 채팅 재전달도 막는 삭제 표식입니다.

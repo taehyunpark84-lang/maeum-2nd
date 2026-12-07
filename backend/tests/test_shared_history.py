@@ -165,7 +165,9 @@ def test_common_summary_keeps_old_session_summary_and_preview(person, monkeypatc
         assert db.get(UserMemory, person).summary == '사용자 공통 요약'
         assert db.get(Conversation, forest).summary == '기존 공간 요약 보존'
     async def select_story(user, new, preceding, reference, previous):
-        assert reference == '사용자 공통 요약'
+        assert reference == ''
+        assert '숲의 원문' not in json.dumps(new, ensure_ascii=False)
+        assert '산사의 이야기' in json.dumps(new, ensure_ascii=False)
         return main.ai.StoryDecision(has_new_material=True, story='최근 이야기로 만든 작품')
     monkeypatch.setattr(main.ai, 'select_art_story', select_story)
     assert client.post(f'/sessions/{temple}/preview').json()['summary'] == '최근 이야기로 만든 작품'
@@ -213,7 +215,7 @@ def test_stream_disconnect_releases_lock_and_allows_artwork(person, monkeypatch)
         response = await main.chat(forest, main.ChatInput(request_id=uid(), text='연결 중단 검증'), person)
         iterator = response.body_iterator
         first = await anext(iterator)
-        assert json.loads(first)['type'] == 'emotion_reference'
+        assert json.loads(first)['type'] == 'emotion'   # 70% 기준 흐름: 감정 판단 결과가 답변보다 먼저 옵니다
         assert json.loads(await anext(iterator))['type'] == 'delta'
         await iterator.aclose()
     asyncio.run(disconnect())

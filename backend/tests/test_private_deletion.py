@@ -166,7 +166,7 @@ def test_clear_cannot_finish_during_inflight_preview(person, monkeypatch):
         while not finish.is_set():
             await asyncio.sleep(.01)
         return ('확인할 이야기', 1, 0, 1)
-    monkeypatch.setattr(main, 'prepare_story', slow)
+    monkeypatch.setattr(main, 'prepare_session_story', slow)
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(client.post, f'/sessions/{sid}/preview')
         try:

@@ -34,6 +34,9 @@ class SharePostInput(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     caption: str = Field(default='', max_length=1200)
     anonymous: bool = True
+    include_poem: bool = False  # 사용자가 미리보기로 확인하고 고른 경우에만 시를 공개합니다.
+    # 공유 화면에서 사용자가 고친 시(피드에만 쓰임, 갤러리 원본 시는 그대로). 비우면 원본 시를 씁니다.
+    poem: str = Field(default='', max_length=2000)
 
 class ReactionInput(BaseModel):
     reaction: Literal['heart', 'like', 'sad']
@@ -66,6 +69,7 @@ def community_post_json(db, rows, user):
         'id':row.id,
         'title':row.title,
         'caption':row.caption,
+        'poem':row.poem or '',
         'author_name':row.author_name,
         'anonymous':row.anonymous,
         'created':row.created,
@@ -106,6 +110,7 @@ def create_community_post(body: SharePostInput, user: UserId):
             caption=caption,
             author_name='익명' if body.anonymous else account.nickname,
             anonymous=body.anonymous,
+            poem=((body.poem.strip() or (artwork.poem or '').strip()) or None) if body.include_poem else None,
         )
         db.add(row)
         try:

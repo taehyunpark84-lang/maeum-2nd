@@ -10,27 +10,40 @@ from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, Field, StrictBool, AliasChoices
 from sqlalchemy import select, delete, func
 from sqlalchemy.exc import IntegrityError
-from .db import Db, User, Login, Conversation, Message, ChatLock, Job, ActiveJob, Diary, Metric, UserMemory, ArtPreview, uid
+from .db import Db, User, Login, Conversation, Message, MessageEmotion, ChatLock, Job, ActiveJob, Diary, Metric, UserMemory, ArtPreview, uid
 from .security import current_user, hash_password, verify_password, token_hash
 from .limits import limit
-from .art_story import prepare_story
+from .art_story import prepare_story, prepare_session_story, new_user_messages, ART_MIN_USER_MESSAGES
 from .art_text import clean_art_story
 from .chat_text import clean_reply, public_chunks
 from .thumbnails import thumbnail_for
 from .shared_history import message_query, places_by_session, context_items, acquire_turn, release_turn
 from . import ai
-from .chat_emotion import Reference, classify_message, record_reference
 from .ai_errors import public_ai_error
 from .config import AI_MODE, DATA, IMAGE_REQUESTS_PER_HOUR
+from .config import (EMOTION_CHAT, EMOTION_CHAT_TURNS, EMOTION_ASK_EVERY, EMOTION_MIN_CONFIDENCE,
+                     EMOTION_SHOW_SCORE, EMOTION_SHOW_ALL)
+from .emotion_classifier import classify_chat
+from . import emotion_rules
+from .emotion_strategies import strategy as emotion_strategy
+from . import emotion_chat_ai
 from .tuning import CHAT_TIMEOUT_SECONDS, SUMMARY_TRIGGER_CHARS, RECENT_MESSAGE_COUNT, SUMMARY_MAX_CHARS, MAX_JOB_ATTEMPTS
 from .discussions import router as discussion_router
 from .community import router as community_router
 from .data_actions import router as data_router, lock_account
+from .wellbeing import router as wellbeing_router
+from .reports import router as reports_router
+from . import consents
+from . import emotion_log
+from .account_recovery import router as recovery_router, clean_email
 
 app = FastAPI(title='마음이 머무는 곳 API')
 app.include_router(discussion_router)
 app.include_router(community_router)
 app.include_router(data_router)
+app.include_router(wellbeing_router)
+app.include_router(reports_router)
+app.include_router(recovery_router)
 UserId = Annotated[str, Depends(current_user)]
 
 class Credentials(BaseModel):
@@ -38,11 +51,28 @@ class Credentials(BaseModel):
     password: str = Field(min_length=10, max_length=128)
     nickname: str = Field(default='', max_length=40)
     gender: Literal['male', 'female'] = 'male'
+    # 가입 때만 씁니다. {'age14': True, 'terms': True, 'privacy': True, 'sensitive': True, 'counseling_alert': False}
+    consents: dict[str, bool] | None = None
+    email: str = Field(default='', max_length=254)  # 가입 때만 씁니다(아이디·비밀번호 찾기용).
+
+class ConsentInput(BaseModel):
+    consents: dict[str, bool]
 
 class ProfileUpdate(BaseModel):
+    nickname: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=254)
     gender: Literal['male', 'female'] | None = None
     show_history: bool | None = None
     chat_emotion_reference_enabled: StrictBool = False
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+
+def profile_json(db, user, row):
+    return {**consents.summary(db, user), 'id':user, 'username':row.username, 'email':row.email, 'nickname':row.nickname, 'ai_mode':AI_MODE,
+            'gender':row.gender, 'show_history':row.show_history,
+            'chat_emotion_reference_enabled':row.chat_emotion_reference_enabled}
 
 class SessionInput(BaseModel):
     place_id: str
@@ -80,6 +110,108 @@ def message_json(row, place_id=None):
     text = clean_reply(row.text) if row.role == 'assistant' else row.text
     return {'place_id':place_id, 'id':row.id, 'role':row.role, 'text':text, 'created':row.created}
 
+def emotion_json(row):
+    """앱에 보내는 감정 정보. 모델 점수는 1위(또는 문장별) 점수가 기준(70%) 이상일 때만 보냅니다(EMOTION_SHOW_ALL=1이면 항상)."""
+    if row is None:
+        return None
+    asked = json.loads(row.ask_options or '[]')
+    data = {'message_id':row.message_id, 'status':row.status, 'final':row.final_emotion,
+            'finals':emotion_rules.split_final(row.final_emotion),
+            'asked':asked[0] if row.status == 'asked' and asked else None,
+            'options':asked if row.status == 'asked' else []}
+    stored = json.loads(row.model_scores or '{}')
+    confident = ((row.model_confidence or 0) >= EMOTION_MIN_CONFIDENCE or
+                 any(p['confidence'] >= EMOTION_MIN_CONFIDENCE for p in stored.get('_parts') or []))
+    if EMOTION_SHOW_SCORE and row.model_emotion and (confident or EMOTION_SHOW_ALL):
+        data['model'] = {'emotion':row.model_emotion, 'confidence':round(row.model_confidence or 0, 4),
+                         'percent':round((row.model_confidence or 0) * 100),
+                         'scores':emotion_rules.percent_scores(stored), 'top2':stored.get('_top2'),
+                         'parts':[{'text':p['text'], 'emotion':p['emotion'], 'percent':round(p['confidence'] * 100)}
+                                  for p in stored.get('_parts') or []]}
+        data['gpt'] = row.gpt_emotion
+    return data
+
+def confirmed_hint(final, source, place):
+    """확정된 감정 + 그 방 캐릭터의 감정별 대응. 모델이 꺼져 있거나 70% 미만이면 여기까지 오지 않습니다."""
+    return emotion_rules.chat_hint(final, source) + emotion_strategy(place, emotion_rules.split_final(final))
+
+def emotion_hint_for(row, pending, place):
+    """저장된 판단 결과로 이번 답변에 넣을 지시문을 만듭니다."""
+    if row.status == 'answer':  # 이번 메시지는 감정 확인 질문에 대한 대답
+        if pending is not None and pending.final_emotion:
+            return confirmed_hint(pending.final_emotion, 'user_confirmed', place)
+        if pending is not None and pending.status == 'user_denied':
+            return emotion_rules.denied_hint()
+        return ''
+    if row.status == 'agreed' and row.final_emotion:
+        return confirmed_hint(row.final_emotion, 'agreed', place)
+    asked = json.loads(row.ask_options or '[]')
+    if row.status == 'asked' and asked:
+        return emotion_rules.ask_hint(asked)  # 모델 감정 + GPT 감정을 함께 물음
+    return ''  # uncertain(70% 미만), disagree, gpt_unclear, no_model: 아무 감정도 넘기지 않음
+
+async def judge_emotion(user, session_id, place, previous, history):
+    """이번 사용자 메시지의 감정을 판단해 저장하고 (기록, 챗봇에 넘길 지시문)을 돌려줍니다.
+    바로 앞 메시지에서 감정을 물어봤다면, 이번 메시지를 그 대답으로 해석해 사용자가 말한 감정을 정답으로 저장합니다."""
+    with Db() as db:
+        saved = db.get(MessageEmotion, previous.id)
+        user_rows = list(db.scalars(select(Message).where(Message.session_id == session_id,
+            Message.role == 'user', Message.id <= previous.id).order_by(Message.id.desc()).limit(max(2, EMOTION_CHAT_TURNS))))
+        texts = [row.text for row in reversed(user_rows[:EMOTION_CHAT_TURNS])]
+        before = user_rows[1] if len(user_rows) > 1 else None
+        pending = db.get(MessageEmotion, before.id) if before else None
+        question = db.scalar(select(Message.text).where(Message.session_id == session_id, Message.role == 'assistant',
+            Message.id > before.id, Message.id < previous.id).order_by(Message.id.desc()).limit(1)) if before else None
+        earlier = list(db.scalars(select(MessageEmotion).where(MessageEmotion.session_id == session_id,
+            MessageEmotion.message_id < previous.id).order_by(MessageEmotion.message_id.desc())
+            .limit(max(1, EMOTION_ASK_EVERY - 1))))
+    if saved is not None:  # 재시도 요청이면 이미 판단한 결과를 다시 씁니다(GPT 중복 호출 방지).
+        return saved, emotion_hint_for(saved, pending, place)
+
+    answered = None
+    if pending is not None and pending.status == 'asked':
+        asked_emotion = json.loads(pending.ask_options or '[]')  # 선택지 목록(예전 기록은 1개)
+        result, said = await emotion_chat_ai.interpret_emotion_answer(user, asked_emotion, question or '', previous.text)
+        answer_status, answer_final = emotion_rules.resolve_answer(result, said, asked_emotion)
+        with Db() as db:
+            row = db.get(MessageEmotion, pending.message_id)
+            row.status, row.final_emotion, row.updated = answer_status, answer_final, time.time()
+            emotion_log.sync_message(db, row)  # 사용자가 맞다고 답한 감정을 리포트 기록부에 남깁니다.
+            db.commit()
+            pending = row
+        answered = answer_status
+
+    model = await classify_chat(texts)
+    gpt = []
+    # 채팅 전체 1등이나 문장별 결과 중 하나라도 70% 이상일 때만 GPT 판단을 부릅니다.
+    confident = model and (model['confidence'] >= EMOTION_MIN_CONFIDENCE or
+                           any(c >= EMOTION_MIN_CONFIDENCE for _, c in model.get('parts') or []))
+    if answered is None and confident:
+        gpt = await emotion_chat_ai.classify_chat_emotion(user, history)
+    status, final, asked = emotion_rules.decide(model, gpt, EMOTION_MIN_CONFIDENCE,
+        emotion_rules.can_ask([row.status for row in earlier], EMOTION_ASK_EVERY))
+    if answered is not None and answered != 'no_answer':
+        # 대답 메시지 자체는 'answer'로 기록합니다. 정답 감정은 질문한 메시지(pending)에 저장되어 그림에 한 번만 쓰입니다.
+        status, final, asked = 'answer', pending.final_emotion, None
+    elif answered == 'no_answer' and status == 'asked':
+        status, asked = 'disagree', None  # 대답 없이 넘어간 직후에는 다시 묻지 않습니다.
+    now = time.time()
+    saved = MessageEmotion(message_id=previous.id, session_id=session_id,
+        model_emotion=model['emotion'] if model else None,
+        model_confidence=model['confidence'] if model else None,
+        # 감정 점수와 함께 2등, 문장별 결과도 저장합니다(앞에 _가 붙은 키, 점수 계산에서는 무시됨).
+        model_scores=json.dumps({**model['scores'], '_top2': model.get('top2'),
+                                 '_parts': [{'text': t, 'emotion': e, 'confidence': round(c, 4)}
+                                            for t, (e, c) in zip(model.get('pieces') or [], model.get('parts') or [])]}
+                                if model else {}, ensure_ascii=False),
+        gpt_emotion=emotion_rules.SEP.join(gpt) or None, status=status, final_emotion=final,
+        # 물을 때는 모델 감정과 GPT 감정을 함께 선택지로 보여 줍니다(GPT가 보류했으면 모델 감정만).
+        ask_options=json.dumps(emotion_rules.ask_choices(asked, gpt), ensure_ascii=False), created=now, updated=now)
+    with Db() as db:
+        emotion_log.sync_message(db, db.merge(saved))  # 확정 감정이면 리포트 기록부에도 남깁니다.
+        db.commit()
+    return saved, emotion_hint_for(saved, pending, place)
+
 def job_json(row):
     return {key:getattr(row,key) for key in ('id','session_id','status','stage','error','attempts','created','replaces_diary_id')}
 
@@ -92,9 +224,12 @@ def register(body: Credentials, request: Request):
     limit(request.client.host if request.client else 'unknown', 'register', 10)
     with Db() as db:
         user = User(username=body.username.lower(), nickname=body.nickname.strip() or body.username,
-                    password_hash=hash_password(body.password), gender=body.gender)
+                    password_hash=hash_password(body.password), gender=body.gender,
+                    email=clean_email(body.email))
         db.add(user)
         try:
+            db.flush()
+            consents.record(db, user.id, body.consents, signup=True)
             db.commit()
         except IntegrityError:
             raise HTTPException(409, '이미 사용 중인 아이디입니다.')
@@ -124,13 +259,19 @@ def logout(user: UserId, authorization: str = Header()):
 def me(user: UserId):
     with Db() as db:
         row = db.get(User,user)
-        return {'id':user,'nickname':row.nickname,'ai_mode':AI_MODE, 'gender':row.gender, 'show_history':row.show_history,
-                'chat_emotion_reference_enabled':row.chat_emotion_reference_enabled}
+        return profile_json(db, user, row)
 
 @app.patch('/me')
 def update_profile(body: ProfileUpdate, user: UserId):
     with Db() as db:
         row = db.get(User, user)
+        if body.nickname is not None:
+            nickname = body.nickname.strip()
+            if not nickname:
+                raise HTTPException(400, '닉네임을 입력해 주세요.')
+            row.nickname = nickname
+        if body.email is not None:
+            row.email = clean_email(body.email)
         if body.gender is not None:
             row.gender = body.gender
         if body.show_history is not None:
@@ -138,9 +279,30 @@ def update_profile(body: ProfileUpdate, user: UserId):
         if 'chat_emotion_reference_enabled' in body.model_fields_set:
             row.chat_emotion_reference_enabled = body.chat_emotion_reference_enabled
         db.commit()
-        return {'id':user, 'nickname':row.nickname, 'ai_mode':AI_MODE,
-                'gender':row.gender, 'show_history':row.show_history,
-                'chat_emotion_reference_enabled':row.chat_emotion_reference_enabled}
+        return profile_json(db, user, row)
+
+@app.post('/me/consents')
+def update_consents(body: ConsentInput, user: UserId):
+    with Db() as db:
+        consents.record(db, user, body.consents)
+        db.commit()
+        return profile_json(db, user, db.get(User, user))
+
+@app.post('/me/password')
+def change_password(body: PasswordChange, user: UserId, authorization: str = Header()):
+    limit(user, 'password-change', 5, 600)
+    with Db() as db:
+        row = db.get(User, user)
+        if not verify_password(body.current_password, row.password_hash):
+            raise HTTPException(400, '현재 비밀번호가 맞지 않아요.')
+        if body.current_password == body.new_password:
+            raise HTTPException(400, '새 비밀번호를 현재 비밀번호와 다르게 정해 주세요.')
+        row.password_hash = hash_password(body.new_password)
+        # 지금 쓰는 기기는 그대로 두고, 다른 기기의 로그인은 모두 끊습니다.
+        db.execute(delete(Login).where(Login.user_id == user,
+                                       Login.token_hash != token_hash(authorization[7:])))
+        db.commit()
+    return {'ok': True}
 
 
 @app.post('/sessions')
@@ -166,8 +328,11 @@ def messages(session_id: str, user: UserId):
         origins = places_by_session(db, user)
         artworks = {row.job_id: {key:getattr(row,key) for key in ('id','job_id','title','poem','interpretation','created')}
             for row in db.scalars(select(Diary).where(Diary.user_id == user))}
+        emotions = {row.message_id: row for row in db.scalars(select(MessageEmotion).join(
+            Conversation, MessageEmotion.session_id == Conversation.id).where(Conversation.user_id == user))}
         return [{**message_json(row, origins[row.session_id]),
-                 'artwork':artworks.get(row.request_id) if row.role == 'assistant' else None}
+                 'artwork':artworks.get(row.request_id) if row.role == 'assistant' else None,
+                 'emotion':emotion_json(emotions.get(row.id)) if row.role == 'user' else None}
             for row in db.scalars(message_query(user).order_by(Message.id))]
 
 
@@ -202,24 +367,15 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
     if not body.text.strip():
         raise HTTPException(422, '메시지를 입력해 주세요.')
     with Db() as db:
+        consents.require(db, user)
         session = writable_session(db, session_id, user)
         place = session.place_id
-        enabled = (body.chat_emotion_reference_enabled if 'chat_emotion_reference_enabled' in body.model_fields_set
-                   else db.get(User, user).chat_emotion_reference_enabled)
+        # chat_emotion_reference_enabled(예전 앱 설정)는 받기만 하고 쓰지 않습니다. 감정 판단은 항상 동작합니다.
     owner = acquire_turn(user, CHAT_TIMEOUT_SECONDS + 30)
     if owner is None:
         raise HTTPException(409, '답변이 생성 중입니다. 잠시 후 다시 시도해 주세요.')
 
     async def events():
-        reference = None
-        reported = False
-        attempt = uid()
-        def reference_line():
-            nonlocal reported
-            reported = True
-            event = reference.event(session_id, body.request_id, attempt)
-            record_reference(user, event)
-            return json.dumps(event, ensure_ascii=False)+'\n'
         try:
             async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
                 with Db() as db:
@@ -228,8 +384,11 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
                     existing = db.scalar(select(Message).where(Message.session_id == session_id,
                         Message.request_id == body.request_id, Message.role == 'assistant'))
                     if existing:
-                        reference = Reference(enabled, threshold=None, included=None, reason='reused_response')
-                        yield reference_line()
+                        asked_row = db.scalar(select(Message).where(Message.session_id == session_id,
+                            Message.request_id == body.request_id, Message.role == 'user'))
+                        stored = db.get(MessageEmotion, asked_row.id) if asked_row else None
+                        if stored is not None:
+                            yield json.dumps({'type':'emotion', 'emotion':emotion_json(stored)}, ensure_ascii=False)+'\n'
                         yield json.dumps({'type':'done', 'message':message_json(existing, place)}, ensure_ascii=False)+'\n'
                         return
                     previous = db.scalar(select(Message).where(Message.session_id == session_id,
@@ -269,17 +428,26 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
                 # 오래된 미응답 메시지 재시도도 마지막 입력으로 확실히 전달합니다.
                 if not recent or recent[-1].id != previous.id:
                     history.append(request_message)
-                reference = await classify_message(body.text, enabled, mock=AI_MODE == 'mock')
+                # 감정 판단: 앱 설정과 무관하게 항상 동작합니다(EMOTION_CHAT=0이면 끔).
+                # 모델 70% 미만이면 아무것도 넘기지 않고, 모델과 GPT가 일치할 때만 감정을 넘깁니다.
+                emotion_hint = ''
+                if EMOTION_CHAT:
+                    talk = context_items(recent[-6:], origins)
+                    if not recent or recent[-1].id != previous.id:
+                        talk.append(request_message)
+                    try:
+                        judged, emotion_hint = await judge_emotion(user, session_id, place, previous, talk)
+                    except Exception as exc:  # 감정 판단 문제로 채팅이 막히면 안 됩니다.
+                        print('chat_emotion:', type(exc).__name__, flush=True)
+                        judged, emotion_hint = None, ''
+                    if judged is not None:
+                        yield json.dumps({'type':'emotion', 'emotion':emotion_json(judged)}, ensure_ascii=False)+'\n'
                 output = ''
-                async with aclosing(ai.stream_chat(user, place, history, reference=reference)) as source:
+                async with aclosing(ai.stream_chat(user, place, history, emotion_hint=emotion_hint)) as source:
                     async with aclosing(public_chunks(source)) as chunks:
                         async for delta in chunks:
-                            if not reported:
-                                yield reference_line()
                             output += delta
                             yield json.dumps({'type':'delta', 'text':delta}, ensure_ascii=False)+'\n'
-                if not reported:
-                    yield reference_line()
                 if not output.strip():
                     raise RuntimeError('빈 답변')
                 with Db() as db:
@@ -288,8 +456,6 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
                     db.commit()
                     yield json.dumps({'type':'done', 'message':message_json(reply, place)}, ensure_ascii=False)+'\n'
         except Exception as exc:
-            if reference is not None and reference.prepared and not reported:
-                yield reference_line()
             print('chat:', type(exc).__name__, flush=True)
             yield json.dumps({'type':'error', 'text':public_ai_error(exc)}, ensure_ascii=False)+'\n'
         finally:
@@ -297,6 +463,14 @@ async def chat(session_id: str, body: ChatInput, user: UserId):
     return StreamingResponse(events(), media_type='application/x-ndjson',
         headers={'Cache-Control':'no-cache', 'X-Accel-Buffering':'no'})
 
+
+@app.get('/sessions/{session_id}/art-status')
+def art_status(session_id: str, user: UserId):
+    """앱이 '나갈 때 확인 창'과 '대화가 짧을 때 안내 창'을 띄울지 정할 때 씁니다."""
+    with Db() as db:
+        owned(db, Conversation, session_id, user)
+        count = new_user_messages(db, user, session_id)
+    return {'user_messages': count, 'minimum': ART_MIN_USER_MESSAGES}
 
 @app.post('/sessions/{session_id}/preview')
 async def preview(session_id: str, user: UserId):
@@ -311,11 +485,12 @@ async def preview(session_id: str, user: UserId):
             writable_session(db, session_id, user)
         try:
             async with asyncio.timeout(CHAT_TIMEOUT_SECONDS):
-                story, through, source_after, source_end = await prepare_story(user, include_source=True)
+                # 이번 방문(세션)에서 나눈 대화로만 그립니다.
+                story, through, source_after, source_end = await prepare_session_story(user, session_id)
         except Exception:
             raise HTTPException(502, '이번 작품의 이야기를 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.')
         if not story:
-            raise HTTPException(422, '그림에 담고 싶은 이야기를 먼저 들려주세요.')
+            raise HTTPException(422, '이번 대화에서 그림에 담고 싶은 이야기를 먼저 들려주세요.')
         with Db() as db:
             snapshot = ArtPreview(user_id=user, session_id=session_id, source_through=through, story=story, source_after=source_after, source_end=source_end)
             db.add(snapshot)

@@ -16,6 +16,7 @@ type CommunityPost = {
   id: string;
   title: string;
   caption: string;
+  poem?: string;
   author_name: string;
   anonymous: boolean;
   created: number;
@@ -50,6 +51,7 @@ export default function CommunityFeed({ imageScope }: { imageScope: string }) {
   const [commentsLoading, setCommentsLoading] = useState("");
   const [commentSending, setCommentSending] = useState("");
   const [commentDraft, setCommentDraft] = useState("");
+  const [openPoems, setOpenPoems] = useState<Record<string, boolean>>({});
   const refreshRevision = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -232,6 +234,46 @@ export default function CommunityFeed({ imageScope }: { imageScope: string }) {
               }}
             />
             {post.caption ? <Copy>{post.caption}</Copy> : null}
+            {post.poem ? (
+              <View style={{ gap: 8 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: !!openPoems[post.id] }}
+                  onPress={() =>
+                    setOpenPoems((current) => ({
+                      ...current,
+                      [post.id]: !current[post.id],
+                    }))
+                  }
+                  style={{
+                    alignSelf: "flex-start",
+                    minHeight: 36,
+                    justifyContent: "center",
+                    paddingHorizontal: 14,
+                    borderRadius: 18,
+                    backgroundColor: "#EEEDE5",
+                  }}
+                >
+                  <Text style={{ color: colors.green, fontWeight: "600" }}>
+                    {openPoems[post.id] ? "시 접기 ▲" : "✎ 시 보기 ▼"}
+                  </Text>
+                </Pressable>
+                {openPoems[post.id] && (
+                  <Text
+                    style={{
+                      fontSize: 15,
+                      lineHeight: 25,
+                      color: colors.text,
+                      padding: 14,
+                      borderRadius: 16,
+                      backgroundColor: "#F7F4ED",
+                    }}
+                  >
+                    {post.poem}
+                  </Text>
+                )}
+              </View>
+            ) : null}
             <View
               style={[
                 styles.row,

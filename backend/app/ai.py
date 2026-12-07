@@ -17,7 +17,7 @@ from .chat_text import model_history
 from .art_text import clean_art_story
 from .art_edits import edit_prompt, IMAGE_EDIT_VERSION
 from .emotion_classifier import classify_story
-from .emotion_art import decide as decide_art_emotion, hint_text as art_emotion_hint
+from .emotion_art import decide as decide_art_emotion, hint_text as art_emotion_hint, EMOTIONS as EMOTION_NAMES
 from .chat_safety import apply_chat_safety
 
 PROMPTS = Path(__file__).parent / 'prompts'
@@ -130,7 +130,8 @@ clarification_needed는 기본 false다. 감정 해석이 모호하고 그 차�
         return None, 'unavailable'  # cancellation is a BaseException and propagates
 
 
-async def stream_chat(user, place, history, *, reference=None):
+async def stream_chat(user, place, history, *, reference=None, emotion_hint=''):
+    """emotion_hint: 70% 기준 흐름에서 만든 감정 지시문(확정 감정 + 방별 대응, 또는 확인 질문 지시). 없으면 ''."""
     started = time.perf_counter()
     profile = TEXT_PROFILES['chat']
     first = None
@@ -159,6 +160,7 @@ async def stream_chat(user, place, history, *, reference=None):
                 reference.emotion_relevant = decision.emotion_relevant
                 reference.clarification_needed = decision.clarification_needed
         instructions += reference.prepare()
+    instructions += emotion_hint
     reply_output = ''
     async with client().responses.stream(**profile, instructions=instructions, input=messages, store=False) as stream:
         async for event in stream:
@@ -262,7 +264,9 @@ class ArtPlanDraft(ArtPlan):
     visual_elements: VisualElements
 
 
-async def plan_art(user, approved_summary, gender=None):
+async def plan_art(user, approved_summary, gender=None, confirmed_emotion=None):
+    """confirmed_emotion: 이 작품의 대화 범위에서 채팅 중 확정된 중심 감정(모델 70% 이상 + GPT 일치, 또는 사용자 확인).
+    있으면 그림 연출에 바로 쓰고, 없으면 기존처럼 이야기를 다시 분류해 GPT 판단과 비교합니다."""
     if AI_MODE == 'mock':
         return ArtPlan(title='잠시 머무는 빛 · 시연', poem='서두르지 않아도\n빛은 창가에 머물고\n오늘의 마음은\n천천히 자리를 찾는다',
             interpretation='시연 예시 작품입니다. 실제 맞춤 생성이 아닙니다.', image_prompt='mock')
@@ -293,7 +297,9 @@ visual_elements의 palette/composition/body_language/facial_expression/setting/l
     instructions += ('\n승인한 이야기에서 가장 두드러진 감정 하나를 emotion에 기록한다. 기쁨·분노·상처·슬픔·당황·불안 중 하나만 쓰고, '
         '이야기에 근거가 없거나 판단이 어려우면 빈 문자열로 둔다. 대표 감정 하나가 복합적인 마음이나 실제 강도를 덮어쓰지 않도록 한다. 이 판단은 승인된 이야기만 근거로 한다.')
     classifier_started = time.perf_counter()
-    classifier_task = asyncio.create_task(classify_story(clean_art_story(approved_summary))) if EMOTION_ART_HINT else None
+    use_confirmed = EMOTION_ART_HINT and confirmed_emotion in EMOTION_NAMES
+    classifier_task = (asyncio.create_task(classify_story(clean_art_story(approved_summary)))
+                       if EMOTION_ART_HINT and not use_confirmed else None)
     try:
         response = await client().responses.parse(**TEXT_PROFILES['art'], instructions=instructions,
             input=clean_art_story(approved_summary), text_format=ArtPlanDraft, store=False)
@@ -307,7 +313,9 @@ visual_elements의 palette/composition/body_language/facial_expression/setting/l
             plan.style = choose_style(recent_styles)
         elements = ('\n[승인된 이야기의 구체적 시각 표현]\n' + plan.visual_elements.prompt_text()) if plan.visual_elements else ''
         plan.image_prompt = visual_brief + '\n화풍: ' + plan.style + elements + '\n' + clean_art_story(plan.image_prompt)
-        if classifier_task:
+        if use_confirmed:
+            plan.image_prompt += confirmed_emotion_for_art(user, plan, confirmed_emotion, classifier_started)
+        elif classifier_task:
             plan.image_prompt += await emotion_for_art(user, plan, await classifier_task, classifier_started)
         return plan
     finally:
@@ -315,6 +323,16 @@ visual_elements의 palette/composition/body_language/facial_expression/setting/l
             if not classifier_task.done():
                 classifier_task.cancel()
             await asyncio.gather(classifier_task, return_exceptions=True)
+
+
+def confirmed_emotion_for_art(user, plan, emotion, started):
+    """채팅 중 확정된 감정은 이미 모델·GPT 일치 또는 사용자 확인을 거쳤으므로 그대로 사용합니다."""
+    try:
+        record(user, 'emotion_art', {'model': 'koelectra-emotion6', 'used': True, 'reason': 'chat_confirmed',
+            'confirmed_emotion': emotion, 'gpt_emotion': plan.emotion}, started)
+    except Exception as exc:
+        print('emotion_art:', type(exc).__name__, flush=True)
+    return art_emotion_hint(emotion)
 
 
 async def emotion_for_art(user, plan, classifier, started):

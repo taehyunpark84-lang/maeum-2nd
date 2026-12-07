@@ -22,7 +22,7 @@ output.mkdir(parents=True)
 os.environ.update(PYTHON_DOTENV_DISABLED='1', AI_MODE='openai',
                   OPENAI_API_KEY=values['OPENAI_API_KEY'],
                   DATA_DIR=str(output), DATABASE_URL='sqlite:///' + (output / 'check.db').as_posix(),
-                  TEXT_MODEL=values.get('TEXT_MODEL') or 'gpt-6.1-terra')
+                  COUNCIL_MODEL=values.get('COUNCIL_MODEL') or 'gpt-6.1-sol')
 sys.path.insert(0, str(root / 'backend'))
 from fastapi.testclient import TestClient
 from app.main import app
@@ -48,7 +48,7 @@ async def capture_create(**kwargs):
 
 
 ai.client = lambda: SimpleNamespace(responses=SimpleNamespace(create=capture_create))
-report = {'model': os.environ['TEXT_MODEL'], 'synthetic': True, 'utterances': []}
+report = {'model': os.environ['COUNCIL_MODEL'], 'synthetic': True, 'utterances': []}
 client = TestClient(app)
 client.__enter__()  # One persistent event loop, matching the actual API server.
 credentials = {'username': 'council_check', 'password': 'synthetic-password-123', 'nickname': '검증'}

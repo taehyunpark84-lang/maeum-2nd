@@ -157,7 +157,7 @@ async def next_reply(user, session, history, reminder_enabled):
                            f'“{latest[:80]}”라고 했지.\n네 기준과 실제 행동이 다르다면 그 모순부터 확인해야 해.',
                            f'“{latest[:80]}” 속에도 남아 있는 힘은 있을 거야.\n오늘 할 수 있는 작은 시도 하나를 찾아보자.')[index]
     started = time.perf_counter()
-    profile = TEXT_PROFILES['chat']
+    profile = TEXT_PROFILES['council']
     payload = request_payload(session, history, reminder_enabled)
     result = await ai.client().responses.create(**profile, **payload)
     text = format_reply(clean_reply(result.output_text or ''), turn_type)

@@ -17,7 +17,6 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
 import { Button, IconButton, colors } from "../../components/ui";
 import { discussionAssets } from "../../config/assets";
 import { useDiscussion } from "./useDiscussion";
@@ -27,8 +26,9 @@ import {
   type CouncilTranscriptRow,
 } from "./council";
 import { CouncilAvatar } from "./CouncilAvatar";
-import DiscussionLogout from "./DiscussionLogout";
+import LogoutButton from "../../components/LogoutButton";
 import LegacyDiscussionRoom from "./LegacyDiscussionRoom";
+import MainTabBar, { type MainTabKey } from "../../components/MainTabBar";
 import type { DiscussionMessage, DiscussionService, PanelId } from "./types";
 
 const tones: Record<string, string> = {
@@ -47,7 +47,7 @@ export default function DiscussionRoom({
 }: {
   service: DiscussionService;
   nickname: string;
-  onNavigate: (tab: "places" | "gallery") => void;
+  onNavigate: (tab: Exclude<MainTabKey, "discussion">) => void;
   onLogout: () => Promise<void>;
 }) {
   const discussion = useDiscussion(service);
@@ -115,7 +115,7 @@ export default function DiscussionRoom({
       Keyboard.dismiss();
     }
   }
-  function navigate(tab: "places" | "gallery") {
+  function navigate(tab: Exclude<MainTabKey, "discussion">) {
     discussion.pause();
     Keyboard.dismiss();
     onNavigate(tab);
@@ -245,10 +245,10 @@ export default function DiscussionRoom({
         >
           <View style={s.header}>
             <Text style={s.title} accessibilityRole="header">
-              마음
+              감정회의
             </Text>
             <Text style={s.badge}>
-              {service.mode === "mock" ? "시연모드" : "AI 마음 회의"}
+              {service.mode === "mock" ? "시연모드" : "AI"}
             </Text>
             <View style={s.flex} />
             {!welcome && (
@@ -263,10 +263,17 @@ export default function DiscussionRoom({
               />
             )}
             <IconButton
-              name="settings-outline"
-              label="마음 회의 설정"
+              name="options-outline"
+              label="감정회의 설정"
               disabled={!ready || !!busy}
               onPress={() => setSettings(true)}
+            />
+            <LogoutButton
+              onBeforeLogout={() => {
+                discussion.pause();
+                Keyboard.dismiss();
+              }}
+              onLogout={onLogout}
             />
           </View>
           {error ? (
@@ -291,7 +298,7 @@ export default function DiscussionRoom({
           {!ready ? (
             <View style={s.loading}>
               <ActivityIndicator color={colors.green} />
-              <Text>마음 회의를 준비하고 있어요…</Text>
+              <Text>감정회의를 준비하고 있어요…</Text>
             </View>
           ) : welcome ? (
             <ScrollView
@@ -485,45 +492,12 @@ export default function DiscussionRoom({
               </View>
             </>
           )}
-          <View style={s.tabs}>
-            {(
-              [
-                { key: "places", label: "공간", icon: "leaf-outline" },
-                {
-                  key: "discussion",
-                  label: "마음",
-                  icon: "chatbubbles-outline",
-                },
-                { key: "gallery", label: "갤러리", icon: "images-outline" },
-              ] as const
-            ).map((tab) => (
-              <Pressable
-                key={tab.key}
-                accessibilityRole="tab"
-                accessibilityLabel={tab.label}
-                accessibilityState={{ selected: tab.key === "discussion" }}
-                style={s.tab}
-                onPress={() => {
-                  if (tab.key !== "discussion") navigate(tab.key);
-                }}
-              >
-                <Ionicons
-                  name={tab.icon}
-                  size={22}
-                  color={tab.key === "discussion" ? colors.green : colors.muted}
-                />
-                <Text
-                  style={{
-                    color:
-                      tab.key === "discussion" ? colors.green : colors.muted,
-                    fontSize: 12,
-                  }}
-                >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <MainTabBar
+            active="discussion"
+            onSelect={(tab) => {
+              if (tab !== "discussion") navigate(tab);
+            }}
+          />
         </KeyboardAvoidingView>
       </SafeAreaView>
       <Modal
@@ -535,7 +509,7 @@ export default function DiscussionRoom({
         <View style={s.modalShade}>
           <SafeAreaView edges={["bottom"]} style={s.modalPanel}>
             <View style={s.header}>
-              <Text style={s.title}>마음 회의 설정</Text>
+              <Text style={s.title}>감정회의 설정</Text>
               <View style={s.flex} />
               <IconButton
                 name="close"
@@ -558,7 +532,6 @@ export default function DiscussionRoom({
                 onValueChange={(value) => void discussion.saveHistory(value)}
               />
             </View>
-            <DiscussionLogout onLogout={onLogout} onPause={discussion.pause} />
             {error ? <Text style={s.errorText}>{error}</Text> : null}
           </SafeAreaView>
         </View>

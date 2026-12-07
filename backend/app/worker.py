@@ -8,13 +8,15 @@ import asyncio
 from .ai_errors import public_ai_error
 import time
 from sqlalchemy import select, update, delete, or_, and_
-from .db import Db, Job, ActiveJob, Diary, Conversation, uid
+from .db import Db, Job, ActiveJob, Diary, Conversation, Message, MessageEmotion, uid
 from .config import DATA
 from .tuning import JOB_LEASE_SECONDS, MAX_JOB_ATTEMPTS
 from .ai import plan_art, draw, edit_image, describe_art, ArtPlan
 from .art_edits import IMAGE_EDIT_VERSION
+from .emotion_rules import CONFIRMED, dominant
 from .data_actions import lock_account, remove_artwork_rows, cleanup_artwork_file
 from .shared_history import acquire_turn, release_turn
+from . import emotion_log
 
 # 각 슬롯은 기획부터 최종 저장까지 한 작업만 맡습니다. 대기 작업을 미리 claim하지 않습니다.
 MAX_CONCURRENT_JOBS = 8
@@ -75,7 +77,7 @@ async def generate(job_id, owner):
         plan = ArtPlan.model_validate_json(job.plan)
     else:
         patch_job(job_id, owner, stage='writing')
-        plan = await plan_art(job.user_id, job.approved_summary, job.gender_snapshot)
+        plan = await plan_art(job.user_id, job.approved_summary, job.gender_snapshot, confirmed_emotion(job))
         patch_job(job_id, owner, plan=plan.model_dump_json())
     patch_job(job_id, owner, stage='drawing')
     image_dir = DATA/'images'
@@ -103,6 +105,7 @@ async def generate(job_id, owner):
         place = db.get(Conversation, job.session_id).place_id
     explanation = await describe_art(job.user_id, place, plan, target.read_bytes())
     patch_job(job_id, owner, stage='saving')
+    art_emotion = None if job.replaces_diary_id else confirmed_emotion(job)
     turn = None
     cleanup_file = None
     try:
@@ -125,8 +128,13 @@ async def generate(job_id, owner):
                     if not original or original.user_id != job.user_id:
                         raise RuntimeError('수정할 원본 작품을 찾을 수 없습니다.')
                     cleanup_file = remove_artwork_rows(db, original, job.user_id)
-                db.add(Diary(user_id=job.user_id, job_id=job_id, title=plan.title, poem=plan.poem,
-                    interpretation=explanation, image_file=target.name))
+                diary = Diary(user_id=job.user_id, job_id=job_id, title=plan.title, poem=plan.poem,
+                    interpretation=explanation, image_file=target.name)
+                db.add(diary)
+                if not job.replaces_diary_id and art_emotion:
+                    db.flush()
+                    # 대화를 지워도 남도록 그림의 중심 감정을 리포트 기록부에 남깁니다(수정본은 같은 이야기라 제외).
+                    emotion_log.record_art(db, job.user_id, diary.id, diary.created or time.time(), art_emotion)
             db.execute(delete(ActiveJob).where(ActiveJob.job_id==job_id))
             db.commit()
         cleanup_artwork_file(cleanup_file)
@@ -139,6 +147,25 @@ async def generate(job_id, owner):
     finally:
         if turn:
             release_turn(job.user_id, turn)
+
+
+def confirmed_emotion(job):
+    """이 작품의 대화 범위(source_after < id <= source_end)에서 채팅 중 확정된 감정 중 가장 많은 것.
+    범위가 없는 예전 작업이나 확정 감정이 없으면 None -> 기존 방식(이야기 재분류 + GPT 일치)으로 그립니다."""
+    if job.source_after is None or job.source_end is None:
+        return None
+    try:
+        with Db() as db:
+            rows = db.scalars(select(MessageEmotion.final_emotion)
+                .join(Message, Message.id == MessageEmotion.message_id)
+                .join(Conversation, Conversation.id == Message.session_id)
+                .where(Conversation.user_id == job.user_id, MessageEmotion.status.in_(CONFIRMED),
+                       MessageEmotion.message_id > job.source_after, MessageEmotion.message_id <= job.source_end)
+                .order_by(MessageEmotion.message_id))
+            return dominant(list(rows))
+    except Exception as exc:  # 감정 기록 문제로 그림 생성이 막히면 안 됩니다.
+        print('confirmed_emotion:', type(exc).__name__, flush=True)
+        return None
 
 
 async def process(job_id, owner):

@@ -39,6 +39,7 @@ def test_profile_persists_and_does_not_change_queued_gender(person):
     with Db() as db:
         assert db.get(Job, job_id).gender_snapshot == 'male'
     finish_job(job_id, person)
+    add_message(sid, '새 방문 소재')
     with Db() as db:
         assert db.get(Job, queue(sid)).gender_snapshot == 'female'
 
@@ -57,7 +58,7 @@ def test_artwork_range_includes_reply_excludes_later_and_reuses_source(person, m
         return ai.StoryDecision(has_new_material=False, story='')
     monkeypatch.setattr(ai, 'select_art_story', no_new)
     reused = finish_job(queue(sid), person)
-    assert client.get(f'/diaries/{reused}/messages').json() == response
+    assert [m['id'] for m in client.get(f'/diaries/{reused}/messages').json()['messages']] == [later]
     async def new_story(*args):
         return ai.StoryDecision(has_new_material=True, story='바다 여행')
     monkeypatch.setattr(ai, 'select_art_story', new_story)
@@ -85,7 +86,8 @@ def test_legacy_unknown_and_foreign_artwork_rejected(person):
 
 def test_new_registration_gender_and_profile_auth():
     name = 'gender_' + uid().replace('-', '')[:20]
-    credentials = {'username':name, 'password':'test-password-123', 'gender':'female'}
+    credentials = {'username':name, 'password':'test-password-123', 'gender':'female',
+                   'email':name+'@example.com', 'consents':{'age14':True,'terms':True,'privacy':True,'sensitive':True}}
     assert client.patch('/me', json={'gender':'male'}).status_code == 401
     assert client.post('/auth/register', json=credentials).status_code == 200
     token = client.post('/auth/login', json=credentials).json()['token']
