@@ -156,6 +156,7 @@ export default function OnlineChat({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [entryVisible, setEntryVisible] = useState(false);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState<{ text: string; id: string } | null>(
     null,
@@ -185,6 +186,17 @@ export default function OnlineChat({
       if (mounted.current && (!userHasScrolled.current || atBottom.current)) {
         scroll.current?.scrollToEnd({ animated: false });
       }
+    });
+  }
+  function revealEntry() {
+    if (entryVisible) return;
+    // 기록·인사말의 실제 높이와 첫 스크롤 위치를 확정한 뒤 표시합니다.
+    requestAnimationFrame(() => {
+      if (!mounted.current) return;
+      scroll.current?.scrollToEnd({ animated: false });
+      requestAnimationFrame(() => {
+        if (mounted.current) setEntryVisible(true);
+      });
     });
   }
   const { state, update } = useStore();
@@ -254,7 +266,7 @@ export default function OnlineChat({
     if (settingsOpen) void profileControl.refresh();
   }, [settingsOpen, profileControl]);
   async function send() {
-    if (locked.current || loading) return;
+    if (locked.current || loading || !entryVisible) return;
     const pending = failed || { text: input.trim(), id: requestId() };
     if (!pending.text) return;
     locked.current = true;
@@ -649,6 +661,12 @@ export default function OnlineChat({
             <>
               <ScrollView
                 ref={scroll}
+                style={{ opacity: entryVisible ? 1 : 0 }}
+                pointerEvents={entryVisible ? "auto" : "none"}
+                accessibilityElementsHidden={!entryVisible}
+                importantForAccessibility={
+                  entryVisible ? "auto" : "no-hide-descendants"
+                }
                 onLayout={(event) => {
                   viewportHeight.current = event.nativeEvent.layout.height;
                   setChatHeight(event.nativeEvent.layout.height);
@@ -718,63 +736,65 @@ export default function OnlineChat({
                   scrollToLatest();
                 }}
               >
-                {display.previous.length > 0 && (
-                  <View style={{ gap: 14 }}>
-                    {display.previous.map(renderMessage)}
-                  </View>
+                {!loading && chatHeight > 0 && (
+                  <>
+                    {display.previous.length > 0 && (
+                      <View style={{ gap: 14 }}>
+                        {display.previous.map(renderMessage)}
+                      </View>
+                    )}
+                    <View
+                      onLayout={revealEntry}
+                      style={{
+                        minHeight: browsingHistory
+                          ? 0
+                          : Math.max(0, chatHeight - 16),
+                        justifyContent: "flex-end",
+                        gap: 14,
+                      }}
+                    >
+                      {!display.current.length && (
+                        <AssistantBubble avatar={place.avatar}>
+                          <Copy>{place.greeting}</Copy>
+                        </AssistantBubble>
+                      )}
+                      {display.current.map(renderMessage)}
+                      {(draft ||
+                        status ||
+                        (failed && activeDebugText)) && (
+                        <AssistantBubble avatar={place.avatar}>
+                          <ChatReply
+                            text={
+                              draft ||
+                              status ||
+                              "답변을 받지 못했습니다. 같은 메시지로 재시도해 주세요."
+                            }
+                            streaming={!!draft}
+                            debugText={activeDebugText}
+                          />
+                        </AssistantBubble>
+                      )}
+                      {(activeJob || reviewing) && (
+                        <AssistantBubble avatar={place.avatar}>
+                          <Text
+                            accessibilityLiveRegion="polite"
+                            style={{
+                              color: "#423C33",
+                              fontSize: 13,
+                              lineHeight: 20,
+                            }}
+                          >
+                            {reviewing
+                              ? "그림일기를 위한 대화를 정리하고 있어요…"
+                              : activeJob?.stage === "explaining"
+                                ? "그림과 시가 완성되어 소개할 이야기를 준비하고 있어요."
+                                : "그림과 시를 만들고 있어요. 기다리는 동안 계속 이야기해도 좋아요."}
+                          </Text>
+                        </AssistantBubble>
+                      )}
+                    </View>
+                  </>
                 )}
-                <View
-                  style={{
-                    minHeight: browsingHistory
-                      ? 0
-                      : Math.max(0, chatHeight - 16),
-                    justifyContent: "flex-end",
-                    gap: 14,
-                  }}
-                >
-                  {!display.current.length && !loading && (
-                    <AssistantBubble avatar={place.avatar}>
-                      <Copy>{place.greeting}</Copy>
-                    </AssistantBubble>
-                  )}
-                  {display.current.map(renderMessage)}
-                  {(draft ||
-                    status ||
-                    loading ||
-                    (failed && activeDebugText)) && (
-                    <AssistantBubble avatar={place.avatar}>
-                      <ChatReply
-                        text={
-                          draft ||
-                          status ||
-                          (failed
-                            ? "답변을 받지 못했습니다. 같은 메시지로 재시도해 주세요."
-                            : "기록을 불러오고 있어요…")
-                        }
-                        streaming={!!draft}
-                        debugText={activeDebugText}
-                      />
-                    </AssistantBubble>
-                  )}
-                  {(activeJob || reviewing) && (
-                    <AssistantBubble avatar={place.avatar}>
-                      <Text
-                        accessibilityLiveRegion="polite"
-                        style={{
-                          color: "#423C33",
-                          fontSize: 13,
-                          lineHeight: 20,
-                        }}
-                      >
-                        {reviewing
-                          ? "그림일기를 위한 대화를 정리하고 있어요…"
-                          : activeJob?.stage === "explaining"
-                            ? "그림과 시가 완성되어 소개할 이야기를 준비하고 있어요."
-                            : "그림과 시를 만들고 있어요. 기다리는 동안 계속 이야기해도 좋아요."}
-                      </Text>
-                    </AssistantBubble>
-                  )}
-                </View>
               </ScrollView>
               <View
                 style={{
@@ -830,6 +850,7 @@ export default function OnlineChat({
                       delivering ||
                       deleting ||
                       loading ||
+                      !entryVisible ||
                       (!failed && !input.trim())
                     }
                     light
