@@ -47,8 +47,9 @@ def test_opt_in_publication_allowlist_and_private_routes_remain_owned(person):
     assert result.status_code == 200
     post = result.json()
     assert post['anonymous'] and post['author_name'] == '익명' and post['mine']
-    assert set(post) == {'id', 'title', 'caption', 'author_name', 'anonymous', 'created', 'image_url',
+    assert set(post) == {'id', 'title', 'caption', 'poem', 'author_name', 'anonymous', 'created', 'image_url',
                          'reaction_counts', 'my_reaction', 'comment_count', 'mine'}
+    assert post['poem'] == ''  # 고르지 않으면 시는 공개되지 않습니다.
     assert publish(diary).status_code == 409
     switch_user(other)
     response = client.get('/feed')
@@ -105,3 +106,28 @@ def test_auth_and_validation_for_all_publication_operations(person):
                               ('POST', path+'/comments', {'text':'댓글'}), ('POST', path+'/reaction', {'reaction':'heart'}),
                               ('DELETE', path, None)]:
         assert client.request(method, url, json=body).status_code == 401
+
+
+def test_poem_is_shared_only_when_chosen(person):
+    diary = artwork(person)
+    with Db() as db:
+        poem = db.get(Diary, diary).poem
+    # 고르지 않으면 시를 보내도 공개되지 않습니다.
+    other = artwork(person)
+    hidden = publish(other, include_poem=False, poem='보내도 안 보이는 시')
+    assert hidden.status_code == 200 and hidden.json()['poem'] == ''
+    # 공유 화면에서 고친 시는 피드에만 쓰이고, 갤러리 원본 시는 그대로입니다.
+    result = publish(diary, include_poem=True, poem='  고쳐 쓴 시\n두 번째 줄  ')
+    assert result.status_code == 200 and result.json()['poem'] == '고쳐 쓴 시\n두 번째 줄'
+    with Db() as db:
+        assert db.get(Diary, diary).poem == poem
+    shared = next(p for p in client.get('/feed').json() if p['id'] == result.json()['id'])
+    assert shared['poem'] == '고쳐 쓴 시\n두 번째 줄'
+
+
+def test_blank_edited_poem_falls_back_to_original(person):
+    diary = artwork(person)
+    with Db() as db:
+        poem = db.get(Diary, diary).poem
+    result = publish(diary, include_poem=True, poem='   ')
+    assert result.status_code == 200 and result.json()['poem'] == poem.strip()

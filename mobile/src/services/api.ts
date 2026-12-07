@@ -13,16 +13,49 @@ export const API_URL = (
 export type Gender = "male" | "female";
 export type Account = {
   id: string;
+  username?: string;
+  email?: string | null;
   nickname: string;
+  consents?: Record<string, boolean>;
+  consent_required?: boolean;
   ai_mode: string;
   gender: Gender;
   show_history: boolean;
   chat_emotion_reference_enabled?: boolean;
 };
 export type OnlineSession = { id: string; place_id: PlaceId; created: number };
+// 서버의 채팅 감정 판단 결과(70% 기준 흐름). model(점수)은 1위 점수가 기준 이상일 때만 옵니다.
+export type EmotionInfo = {
+  message_id: number;
+  status:
+    | "uncertain"
+    | "agreed"
+    | "asked"
+    | "answer"
+    | "disagree"
+    | "gpt_unclear"
+    | "no_model"
+    | "user_confirmed"
+    | "user_denied"
+    | "no_answer";
+  final: string | null; // "분노" 또는 "당황,분노"
+  finals?: ChatEmotionName[];
+  asked: ChatEmotionName | null;
+  model?: {
+    emotion: ChatEmotionName;
+    confidence: number;
+    percent: number;
+    scores: Record<ChatEmotionName, number>;
+    top2?: ChatEmotionName | null;
+    // 한 채팅 안의 문장을 하나씩 따로 분류한 결과(문장이 2개 이상일 때)
+    parts?: { text: string; emotion: ChatEmotionName; percent: number }[];
+  };
+  gpt?: string | null; // "분노" 또는 "당황,분노"
+};
 export type OnlineMessage = {
   place_id?: PlaceId;
   artwork?: Artwork | null;
+  emotion?: EmotionInfo | null;
   id: number;
   role: "user" | "assistant";
   text: string;
@@ -100,13 +133,27 @@ export async function api<T>(
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
-    const result = await response.json();
+    // 서버 내부 오류(500)나 터널 오류 페이지는 JSON이 아니라 글자/HTML로 옵니다.
+    const raw = await response.text();
+    let result: { detail?: unknown } | null = null;
+    try {
+      result = raw ? JSON.parse(raw) : {};
+    } catch {
+      result = null;
+    }
     if (!response.ok)
       throw new ApiError(
         response.status,
-        typeof result.detail === "string"
+        typeof result?.detail === "string"
           ? result.detail
-          : "입력값을 확인해 주세요.",
+          : response.status >= 500
+            ? "서버에 문제가 생겼어요. 잠시 후 다시 시도해 주세요."
+            : "입력값을 확인해 주세요.",
+      );
+    if (result === null)
+      throw new ApiError(
+        response.status,
+        "서버 응답을 읽지 못했어요. 서버 주소와 연결을 확인해 주세요.",
       );
     return result as T;
   } finally {
@@ -117,7 +164,12 @@ export function requestId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 export type ChatEmotionName =
-  "기쁨" | "분노" | "상처" | "슬픔" | "당황" | "불안";
+  | "기쁨"
+  | "분노"
+  | "상처"
+  | "슬픔"
+  | "당황"
+  | "불안";
 export type EmotionReferenceEvent = {
   type: "emotion_reference";
   request_id: string;
@@ -134,7 +186,11 @@ export type EmotionReferenceEvent = {
   scores?: Record<ChatEmotionName, number> | null;
   gpt_emotion?: ChatEmotionName | null;
   judgment_status?:
-    "not_run" | "completed" | "timeout" | "unavailable" | "invalid_result";
+    | "not_run"
+    | "completed"
+    | "timeout"
+    | "unavailable"
+    | "invalid_result";
   mismatch?: boolean | null;
   clarification_required?: boolean;
   safety_priority?: boolean;
@@ -143,6 +199,7 @@ export type EmotionReferenceEvent = {
 };
 export type ChatEvent =
   | EmotionReferenceEvent
+  | { type: "emotion"; emotion?: EmotionInfo | null }
   | {
       type: "delta" | "stage" | "error" | "done";
       text?: string;
@@ -172,10 +229,14 @@ export async function streamChat(
       },
     );
     if (!response.ok) {
-      const error = await response.json();
+      const error = await response.json().catch(() => null);
       throw new ApiError(
         response.status,
-        error.detail || "채팅 요청에 실패했습니다.",
+        typeof error?.detail === "string"
+          ? error.detail
+          : response.status >= 500
+            ? "서버에 문제가 생겼어요. 잠시 후 다시 시도해 주세요."
+            : "채팅 요청에 실패했습니다.",
       );
     }
     const reader = response.body?.getReader();

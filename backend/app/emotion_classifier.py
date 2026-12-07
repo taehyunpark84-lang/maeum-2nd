@@ -90,3 +90,52 @@ async def classify_story(text):
     if not config.EMOTION_ART_HINT:
         return None
     return await _classify(split_story(text))
+
+
+# ---------------- 채팅용 (70% 기준 · 문장별 복합 감정) ----------------
+CHAT_CHARS = 280   # 한국어 기준 대략 160토큰 안쪽
+PIECE_MIN = 4      # 이보다 짧은 조각("응", "근데")은 따로 분류하지 않음
+MAX_PIECES = 6
+
+
+def split_sentences(text):
+    """한 채팅을 문장·쉼표 단위로 나눕니다. 조각이 2개 미만이면 나누지 않습니다([]).
+    예: '팀장이 내 실수를 다 들춰내서 너무 당황했고, 솔직히 화도 났어'
+        -> ['팀장이 내 실수를 다 들춰내서 너무 당황했고', '솔직히 화도 났어']"""
+    pieces = [p.strip() for p in re.split(r'(?<=[.!?。…~])\s+|\n+|[,，]\s*', text) if p.strip()]
+    pieces = [p for p in pieces if len(p) >= PIECE_MIN][:MAX_PIECES]
+    return pieces if len(pieces) >= 2 else []
+
+
+async def classify_chat(texts):
+    """같은 대화의 최근 사용자 메시지(기본: 지금 메시지 1개)를 분류합니다.
+    지금 메시지 안의 문장도 하나씩 따로 분류해 함께 돌려줍니다(한 번의 요청).
+    서버가 꺼져 있거나 오류면 None이고, 채팅은 감정 없이 계속됩니다."""
+    if not config.EMOTION_CHAT:
+        return None
+    cleaned = clean_texts(texts)
+    if not cleaned:
+        return None
+    # 모델은 앞에서부터 160토큰만 읽으므로, 길면 오래된 메시지부터 뺍니다.
+    parts = []
+    for text in reversed(cleaned):
+        if parts and len(' '.join([text] + parts)) > CHAT_CHARS:
+            break
+        parts.insert(0, text)
+    joined = ' '.join(parts)
+    pieces = split_sentences(cleaned[-1]) if config.EMOTION_SPLIT else []
+    try:
+        data = await asyncio.to_thread(_post, [joined] + pieces)
+        results = data['results']
+        if not results:
+            return None
+        row = results[0]
+        scores = {emotion: float(row['scores'].get(emotion, 0.0)) for emotion in EMOTIONS}
+        ranked = sorted(scores, key=scores.get, reverse=True)
+        part_results = ([(r['emotion'], float(r['confidence'])) for r in results[1:]]
+                        if len(results) == len(pieces) + 1 else [])
+        return {'emotion': ranked[0], 'confidence': scores[ranked[0]], 'top2': ranked[1], 'scores': scores,
+                'parts': part_results, 'pieces': pieces if part_results else [], 'input': joined}
+    except Exception as exc:  # 분류 서버 문제로 채팅이 막히면 안 됩니다.
+        print('emotion_classifier(chat):', type(exc).__name__, flush=True)
+        return None

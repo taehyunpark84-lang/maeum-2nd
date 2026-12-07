@@ -28,7 +28,7 @@ def test_existing_accounts_default_off_and_preserve_original_rows(tmp_path, monk
         assert c.execute(text('select summary from conversations')).scalar()=='old memory'
         assert not c.execute(text('pragma foreign_key_check')).fetchall()
         assert c.execute(text('pragma integrity_check')).scalar()=='ok'
-    assert inspect(engine).get_columns('users')[-1]['nullable'] is False
+    assert next(c for c in inspect(engine).get_columns('users') if c['name']=='chat_emotion_reference_enabled')['nullable'] is False
     command.downgrade(cfg,'j119_private_actions_panel');command.upgrade(cfg,'head')
     command.check(cfg);engine.dispose()
 

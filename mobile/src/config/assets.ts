@@ -18,14 +18,14 @@ export const places = {
   ocean: {
     name: "노을 바닷가",
     character: "갈매기 나루",
-    concept: "환기와 새로운 시선",
-    description: "마음을 환기하고, 새로운 시선으로 바라봐요.",
+    concept: "가끔 얄미운 한마디에 웃다 보면, 어느새 새로운 답을 발견하는 공간",
+    description: "때로는 장난스럽게, 때로는 뼈 때리는친구. 다른 시선으로 내 마음을 들여다보는 공간",
     personality:
       "자유롭고 속 깊은 갈매기. 시원시원한 반말로 이야기를 듣고, 다른 가능성을 함께 찾아요.",
     sound: "파도 · 바닷바람",
     color: "#267481",
     greeting:
-      "여기 바람 좋다. 잠깐 쉬어 갈래? 요즘 네 마음에 머무는 이야기가 궁금해.",
+      "왔냐?? 이녀석아 고민을 말 해봐라 겨울 바다 처럼 마음이 시원해 질거다.",
     background: require("../../assets/backgrounds/ocean.png"),
     avatar: require("../../assets/avatars/naru.png"),
   },
@@ -45,13 +45,13 @@ export const places = {
   temple: {
     name: "고요한 산사",
     character: "도담 스님",
-    concept: "생각과 거리를 두는 고요한 대화",
-    description: "일어난 일과 나에게 건넨 평가를 천천히 나누어 봐요.",
+    concept: "신조어나 줄임말에 특화된 대화",
+    description: "요즘 세상 고민을 MZ 감성으로 풀어내며, 나만의 마음공부를 시작하는 공간.",
     personality:
       "차분한 존댓말로 경험과 자기평가 사이의 여유를 찾는 가상의 스님. 현실의 문제를 무조건 내려놓으라 하지 않아요.",
     sound: "풍경 소리 · 산바람",
     color: "#697961",
-    greeting: "서두르지 않고 마음을 살펴볼까요?",
+    greeting: "만반잘부 상담을 시작해 볼까요?",
     background: require("../../assets/backgrounds/temple.png"),
     avatar: require("../../assets/avatars/dodam.png"),
   },

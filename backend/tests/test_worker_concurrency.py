@@ -32,7 +32,7 @@ def queue(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, 'Db', db_factory)
     monkeypatch.setattr(worker, 'DATA', tmp_path)
 
-    async def plan(user, story, gender):
+    async def plan(user, story, gender, confirmed_emotion=None):
         return worker.ArtPlan(title=user, poem=story, image_prompt=user, interpretation='plan')
 
     async def draw(user, prompt):

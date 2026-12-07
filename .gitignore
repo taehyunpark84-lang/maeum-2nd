@@ -38,3 +38,5 @@ web-build/
 *.pfx
 
 /scripts/local-development.json
+scripts/emotion_server/koelectra_emotion6_v2_best/model.safetensors
+scripts/emotion_server/koelectra_emotion6_v2_best/training_args.bin

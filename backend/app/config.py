@@ -27,7 +27,32 @@ EMOTION_ART_HINT = os.getenv('EMOTION_ART_HINT', '1') == '1'
 # CHAT_EMOTION_MIN_CONFIDENCE from older .env files is intentionally ignored.
 CHAT_EMOTION_TIMEOUT = float(os.getenv('CHAT_EMOTION_TIMEOUT', '2'))
 CHAT_EMOTION_JUDGMENT_TIMEOUT = float(os.getenv('CHAT_EMOTION_JUDGMENT_TIMEOUT', '12'))
+# --- 채팅 감정 (70% 기준 · 모델과 GPT 일치 · 채팅으로 확인 질문) ---
+# 1이면 모든 채팅에서 감정을 판단합니다(앱 설정과 무관하게 항상 동작).
+EMOTION_CHAT = os.getenv('EMOTION_CHAT', '1') == '1'
+# 감정 모델에 넣을 '같은 대화의 최근 사용자 메시지' 수. 1 = 지금 메시지만
+EMOTION_CHAT_TURNS = max(1, int(os.getenv('EMOTION_CHAT_TURNS', '1')))
+# 1이면 한 채팅 안의 문장을 하나씩 따로도 분류해 복합 감정(예: 당황 + 분노)을 찾습니다.
+EMOTION_SPLIT = os.getenv('EMOTION_SPLIT', '1') == '1'
+# 모델과 GPT가 다를 때 사용자에게 묻는 빈도: 같은 대화에서 N턴에 한 번까지
+EMOTION_ASK_EVERY = max(1, int(os.getenv('EMOTION_ASK_EVERY', '3')))
+# GPT 감정 판단·대답 해석 최대 대기(초). 넘기면 판단 불가로 보고 감정 없이 답합니다.
+EMOTION_GPT_TIMEOUT = float(os.getenv('EMOTION_GPT_TIMEOUT', '8'))
+# 1이면 앱에 감정 점수를 보냅니다(1위 점수가 기준 이상일 때만). EMOTION_SHOW_ALL=1이면 기준 미만도 보냅니다.
+EMOTION_SHOW_SCORE = os.getenv('EMOTION_SHOW_SCORE', '1') == '1'
+EMOTION_SHOW_ALL = os.getenv('EMOTION_SHOW_ALL', '0') == '1'
+
 for name, value in [('CHAT_EMOTION_TIMEOUT', CHAT_EMOTION_TIMEOUT),
                     ('CHAT_EMOTION_JUDGMENT_TIMEOUT', CHAT_EMOTION_JUDGMENT_TIMEOUT)]:
     if not math.isfinite(value) or value <= 0:
         raise ValueError(f'{name} must be finite and positive')
+
+# --- 아이디·비밀번호 찾기 메일 (Gmail 예시) ---
+# SMTP_USER: 보내는 Gmail 주소, SMTP_PASSWORD: Google 계정의 '앱 비밀번호'(16자리, 일반 비밀번호 아님)
+# 비워 두면 메일 전송 요청은 실패 처리합니다. 이메일·인증번호는 로그에 출력하지 않습니다.
+SMTP_HOST = os.getenv('SMTP_HOST', 'smtp.gmail.com')
+SMTP_PORT = int(os.getenv('SMTP_PORT', '587'))
+SMTP_USER = os.getenv('SMTP_USER', '')
+SMTP_PASSWORD = os.getenv('SMTP_PASSWORD', '').replace(' ', '')
+MAIL_FROM = os.getenv('MAIL_FROM', SMTP_USER)
+MAIL_FROM_NAME = os.getenv('MAIL_FROM_NAME', 'MIRROR:ME')

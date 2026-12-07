@@ -19,9 +19,11 @@ from app.worker import claim_job, process
 
 Base.metadata.create_all(engine)
 client = TestClient(app)
+ALL_CONSENTS = {'age14':True,'terms':True,'privacy':True,'sensitive':True}
 
 def account(name):
-    body = {'username':name,'password':'test-password-123','nickname':name}
+    body = {'username':name,'password':'test-password-123','nickname':name,
+            'consents':ALL_CONSENTS, 'email':name+'@example.com'}
     assert client.post('/auth/register',json=body).status_code==200
     token = client.post('/auth/login',json=body).json()['token']
     return {'Authorization':'Bearer '+token}
