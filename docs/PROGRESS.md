@@ -827,3 +827,13 @@
 - 생성 이미지는 승인된 이야기의 AI 창작 해석이며 실제 심리상태를 객관적으로 측정/진단한 결과가 아닙니다. 상담사 연결/심리 평가 기능은 추가하지 않았습니다.
 - 사용자 API/worker 프로세스는 그대로 유지했습니다. 진행 작업이 끝난 뒤 두 창을 각각 Ctrl+C하고 scripts/run-local-development.ps1 api / worker로 재실행해야 새로 기획하는 작품에 적용됩니다. 기존 작품과 이미 저장된 기획은 자동 변경하지 않습니다.
 - 실기기 전체 조작·다양한 실사용 사례의 표현 품질·심리 평가 적합성은 미검증입니다. 자세한 범위·적용법·검증은 [그림 표현 지침](ART_EMOTIONAL_FIDELITY.md) 참조. 배포·병합·푸시하지 않았습니다.
+
+## 2026-12-07 최신 main 기준 통합 워크트리·검증 환경 준비
+
+- 원격 main `829a35939c22c3d7a9e79d023da7eac4ecbc352f` 기준, `codex/integration-2026-12-07`, 경로 `C:\Users\smhrd1\.codex\worktrees\maeum-integration-20261207\maeum-latest`.
+- 독립 SQLite `backend/storage/maeum-integration.db`, m122 적용, 업무 19테이블 0건과 스키마/무결성/외래 키 정상. 기존 DB/개인 기록 미복사.
+- API 8020 / 감정 8021 / Expo 8083, Wi-Fi 172.30.1.18. 로컬 서버 키는 새 backend/.env에만 비공개 연결, openai 모드. 모바일 integration 앱 ID와 저장 키 추가, 기존 기본값 보존.
+- Node 의존성 독립 복사, Python 새 venv와 기존 패키지 읽기 참조, safetensors 모델 읽기 참조. 설치·lockfile 변경 없음. 공유 패키지 변경 시 완전 분리 절차 문서화.
+- 격리 mock 백엔드 242개, 모바일 타입·린트·126개, Android Expo export 통과. 새 API localhost/LAN openai health·실제 감정 추론·worker 동시 8개 확인. 검증 프로세스만 종료. 새 DB는 빈 상태 유지.
+- 유료 AI 신규 호출·실기기/APK/iOS는 미검증. 팀원 코드 병합·main 병합·푸시·배포 없음. 기존 워크트리와 사용자 프로세스 보존.
+- 네 PowerShell 창 실행/종료/재실행과 환경 관리: [통합 검증 환경 안내](INTEGRATION_ENVIRONMENT_2026_12_07.md). 로그와 번들은 Git 제외 tmp/integration에만 보관.

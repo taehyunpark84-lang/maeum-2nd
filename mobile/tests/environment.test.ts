@@ -40,6 +40,15 @@ test("local development gives the app separate identities and preserves the base
     assert.notEqual(next.ios?.bundleIdentifier, development.ios?.bundleIdentifier);
     assert.notEqual(next.android?.package, development.android?.package);
     assert.deepEqual(next.extra, config.extra);
+    process.env.EXPO_PUBLIC_DEVELOPMENT_INSTANCE = "integration";
+    const integration = appConfig(context);
+    for (const other of [config, development, next]) {
+      assert.notEqual(integration.slug, other.slug);
+      assert.notEqual(integration.scheme, other.scheme);
+      assert.notEqual(integration.android?.package, other.android?.package);
+      assert.notEqual(integration.ios?.bundleIdentifier, other.ios?.bundleIdentifier);
+    }
+    assert.deepEqual(integration.extra, config.extra);
     assert.deepEqual(config, snapshot);
   } finally {
     if (previousInstance === undefined) delete process.env.EXPO_PUBLIC_DEVELOPMENT_INSTANCE;
@@ -50,11 +59,11 @@ test("local development gives the app separate identities and preserves the base
 });
 
 test("development storage cannot read or clear the original app namespace", () => {
-  const prefixes = ["", "1", "next"].map((flag) => {
+  const prefixes = ["", "1", "next", "integration"].map((flag) => {
     const child = spawnSync(
       process.execPath,
       ["--import", "tsx", "--eval", 'process.stdout.write(require("./src/config/environment.ts").STORAGE_PREFIX)'],
-      { encoding: "utf8", env: { ...process.env, EXPO_PUBLIC_LOCAL_DEVELOPMENT: flag === "next" ? "1" : flag, EXPO_PUBLIC_DEVELOPMENT_INSTANCE: flag === "next" ? "next" : "" } },
+      { encoding: "utf8", env: { ...process.env, EXPO_PUBLIC_LOCAL_DEVELOPMENT: ["next", "integration"].includes(flag) ? "1" : flag, EXPO_PUBLIC_DEVELOPMENT_INSTANCE: ["next", "integration"].includes(flag) ? flag : "" } },
     );
     assert.equal(child.status, 0, child.stderr);
     return child.stdout;
@@ -62,7 +71,8 @@ test("development storage cannot read or clear the original app namespace", () =
   assert.equal(prefixes[0], "maeum2nd");
   assert.equal(prefixes[1], "maeum2nd.development");
   assert.equal(prefixes[2], "maeum2nd.development.next");
-  assert.equal(new Set(prefixes).size, 3);
+  assert.equal(prefixes[3], "maeum2nd.development.integration");
+  assert.equal(new Set(prefixes).size, 4);
   for (const suffix of ["api.token", "local.v1", "discussion.mock.v1"]) {
     assert.notEqual(`${prefixes[0]}.${suffix}`, `${prefixes[1]}.${suffix}`);
   }
