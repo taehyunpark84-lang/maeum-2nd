@@ -8,7 +8,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const integration = process.env.EXPO_PUBLIC_DEVELOPMENT_INSTANCE === "integration";
   return {
     ...config,
-    name: integration ? "마음이 머무는 곳 통합 검증" : next ? "마음이 머무는 곳 다음 개발" : "마음이 머무는 곳 개발",
+    name: "마음이 머무는 곳",
     slug: integration ? "maeum-integration" : next ? "maeum-next-development" : "maeum-local-development",
     scheme: integration ? "maeumintegration" : next ? "maeumnextdev" : "maeumdev",
     ios: { ...config.ios, bundleIdentifier: integration ? "com.taehyun.park.maeum2nd.integration" : next ? "com.taehyun.park.maeum2nd.nextdev" : "com.taehyun.park.maeum2nd.dev" },

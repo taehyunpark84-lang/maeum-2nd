@@ -854,3 +854,9 @@
 - 격리 mock 백엔드 전체 214개(건너뜀 없음), 모바일 타입·린트·127개, Android export 통과. v2 실제 추론·localhost/LAN openai health·8슬롯 worker 확인.
 - 실제 API 합성 검증 4회(감정 판단·채팅·그림 기획/시·1024x1536 PNG), 모두 성공. 개발 DB 대신 tmp 전용 DB 사용. 검증 서버만 종료, 기존 사용자/클라우드 프로세스 보존.
 - 실제 SMTP/휴대폰/APK/iOS/터널은 미검증. main 병합·푸시·배포 없음. 상세 설정·차이·네 PowerShell 창 실행 방법: [팀원 ZIP 통합 결과](TEAMMATE_INTEGRATION_2026_12_07.md).
+
+## 2026-12-07 앱 표시 이름 통일
+
+- 사용자 요청에 따라 Expo Go 및 이후 APK 빌드의 표시 이름을 `마음이 머무는 곳`으로 통일했습니다. app.json 기본 이름과 로컬 app.config.ts의 이름만 변경했습니다.
+- 개발 인스턴스별 slug/scheme/패키지 ID/저장 prefix는 유지했습니다. 타입·린트·기존 환경 테스트 2개 통과, 실제 Expo 설정을 읽어 base/next/integration 이름 확인.
+- 실행 중인 사용자 Expo 프로세스는 재시작하지 않았습니다. 사용자가 Expo 창에서 Ctrl+C 후 scripts/run-local-development.ps1 mobile로 재실행하고 QR을 다시 열어야 변경된 이름을 확인할 수 있습니다. 기존 설치 APK는 재빌드·재설치가 필요합니다. APK 빌드/실기기 검증은 수행하지 않았습니다.
