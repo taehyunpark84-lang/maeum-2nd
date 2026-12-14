@@ -74,7 +74,7 @@ def test_reactions_comments_withdrawal_and_republication_preserve_private_artwor
     assert changed['reaction_counts'] == {'heart': 0, 'like': 0, 'sad': 1}
     assert client.post(path + '/reaction', json={'reaction': 'sad'}).json()['my_reaction'] is None
     assert client.post(path + '/reaction', json={'reaction': 'like'}).status_code == 200
-    assert client.post(path + '/comments', json={'text': '고마운 그림이네요'}).status_code == 200
+    assert client.post(path + '/comments', json={'text': 'agree'}).status_code == 200
     assert len(client.get(path + '/comments').json()) == 1
     assert client.delete(path).status_code == 404
     switch_user(person)
@@ -82,7 +82,7 @@ def test_reactions_comments_withdrawal_and_republication_preserve_private_artwor
     assert all(p['id'] != post_id for p in client.get('/feed').json())
     assert client.get(path + '/image').status_code == 404
     assert client.get(path + '/comments').status_code == 404
-    assert client.post(path + '/comments', json={'text': '늦은 댓글'}).status_code == 404
+    assert client.post(path + '/comments', json={'text': 'listen'}).status_code == 404
     assert client.post(path + '/reaction', json={'reaction': 'heart'}).status_code == 404
     with Db() as db:
         original = db.get(Diary, diary)
@@ -99,11 +99,13 @@ def test_auth_and_validation_for_all_publication_operations(person):
     post = publish(diary).json()
     path = f"/posts/{post['id']}"
     assert client.post(path + '/comments', json={'text': '  '}).status_code == 422
+    assert client.post(path + '/comments', json={'text': '일반 텍스트 댓글'}).status_code == 422
+    assert client.post(path + '/comments', json={'text': 'boil'}).status_code == 200
     assert client.post(path + '/reaction', json={'reaction': 'unknown'}).status_code == 422
     app.dependency_overrides.clear()
     for method, url, body in [('GET', '/feed', None), ('POST', '/posts', {'diary_id': diary, 'title': '제목'}),
                               ('GET', path+'/image', None), ('GET', path+'/comments', None),
-                              ('POST', path+'/comments', {'text':'댓글'}), ('POST', path+'/reaction', {'reaction':'heart'}),
+                              ('POST', path+'/comments', {'text':'listen'}), ('POST', path+'/reaction', {'reaction':'heart'}),
                               ('DELETE', path, None)]:
         assert client.request(method, url, json=body).status_code == 401
 
@@ -131,3 +133,35 @@ def test_blank_edited_poem_falls_back_to_original(person):
         poem = db.get(Diary, diary).poem
     result = publish(diary, include_poem=True, poem='   ')
     assert result.status_code == 200 and result.json()['poem'] == poem.strip()
+
+
+def test_sticker_catalog_accepts_all_mobile_ids_and_preserves_legacy_comments(person):
+    import re
+    catalog = (Path(__file__).resolve().parents[2] / 'mobile/src/config/squirrelStickers.ts').read_text(encoding='utf-8')
+    ids = re.findall(r'\{ id: "([a-z_]+)"', catalog)
+    assert len(ids) == len(set(ids)) == 22
+    diary = artwork(person)
+    post = publish(diary).json()
+    path = f"/posts/{post['id']}/comments"
+    with Db() as db:
+        legacy = PostComment(post_id=post['id'], user_id=person,
+                             author_name='이전 회원', text='예전에 남긴 글 댓글')
+        db.add(legacy)
+        db.commit()
+        legacy_id = legacy.id
+    for sticker in ids:
+        response = client.post(path, json={'text': sticker})
+        assert response.status_code == 200, (sticker, response.text)
+        assert response.json()['text'] == sticker
+    response = client.post(path, json={'text': '  heart  '})
+    assert response.status_code == 200 and response.json()['text'] == 'heart'
+    comments = client.get(path).json()
+    assert next(row for row in comments if row['id'] == legacy_id)['text'] == '예전에 남긴 글 댓글'
+    assert set(ids).issubset({row['text'] for row in comments})
+    for invalid in ['unknown', '글 댓글', '😀', 'listen heart']:
+        assert client.post(path, json={'text': invalid}).status_code == 422
+    # A newly created member can still see posts published before registration.
+    newcomer = another_user()
+    switch_user(newcomer)
+    assert any(row['id'] == post['id'] for row in client.get('/feed').json())
+    assert client.get(path).status_code == 200
