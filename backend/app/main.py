@@ -20,7 +20,8 @@ from .thumbnails import thumbnail_for
 from .shared_history import message_query, places_by_session, context_items, acquire_turn, release_turn
 from . import ai
 from .ai_errors import public_ai_error
-from .config import AI_MODE, DATA, IMAGE_REQUESTS_PER_HOUR
+from .config import AI_MODE, DATA, IMAGE_REQUESTS_PER_HOUR, MIN_APP_VERSION
+from .client_version import MinimumAppVersionMiddleware
 from .config import (EMOTION_CHAT, EMOTION_CHAT_TURNS, EMOTION_ASK_EVERY, EMOTION_MIN_CONFIDENCE,
                      EMOTION_SHOW_SCORE, EMOTION_SHOW_ALL)
 from .emotion_classifier import classify_chat
@@ -38,6 +39,7 @@ from . import emotion_log
 from .account_recovery import router as recovery_router, clean_email
 
 app = FastAPI(title='마음이 머무는 곳 API')
+app.add_middleware(MinimumAppVersionMiddleware, minimum_version=MIN_APP_VERSION)
 app.include_router(discussion_router)
 app.include_router(community_router)
 app.include_router(data_router)

@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 import type { PlaceId } from "../types";
 import { readChatStream } from "./chatStream";
 import { STORAGE_PREFIX } from "../config/environment";
+import { clientHeaders } from "../config/clientVersion";
 import { notifyLogout } from "./authEvents";
 
 // 주소만 공개 설정입니다. OpenAI 키는 backend/.env에서만 읽습니다.
@@ -91,7 +92,7 @@ export type Metric = {
 const TOKEN_KEY = `${STORAGE_PREFIX}.api.token`;
 let token = "";
 export const authHeaders = (): Record<string, string> =>
-  token ? { Authorization: `Bearer ${token}` } : {};
+  clientHeaders(token);
 export async function restoreToken() {
   // 웹 미리보기에서는 메모리만 사용합니다. 네이티브에서는 OS 보안 저장소를 사용합니다.
   token =
