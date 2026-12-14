@@ -2,14 +2,15 @@
   "expo": {
     "name": "마음이 머무는 곳",
     "slug": "maeum-2nd",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/app-icon/maeum-icon.png",
     "scheme": "maeum2nd",
     "userInterfaceStyle": "light",
     "ios": {
       "icon": "./assets/app-icon/maeum-icon.png",
-      "bundleIdentifier": "com.taehyun.park.maeum2nd"
+      "bundleIdentifier": "com.taehyun.park.maeum2nd",
+      "buildNumber": "2"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +19,8 @@
       },
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
-      "package": "com.taehyun.park.maeum2nd"
+      "package": "com.taehyun.park.maeum2nd",
+      "versionCode": 2
     },
     "web": {
       "output": "static",
