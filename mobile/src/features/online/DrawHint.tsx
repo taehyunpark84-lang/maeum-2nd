@@ -1,47 +1,32 @@
 import { STORAGE_PREFIX } from "../../config/environment";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Animated, Pressable, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-/**
- * 대화방 그림 버튼 안내 말풍선.
- * 방마다 처음 들어갔을 때 한 번만 보여 주고, 본 방은 기기에 기억해 둡니다.
- * (다시 보이게 테스트하려면 앱 데이터를 지우거나 KEY 접두사를 바꾸세요.)
- */
+/** 계정과 대화방별 안내. 사용자가 안내를 눌러 닫을 때까지 유지합니다. */
 const KEY = `${STORAGE_PREFIX}.drawHintSeen:`;
-const AUTO_HIDE_MS = 8000;
 
-export function useDrawHint(placeId: string) {
-  const [shown, setShown] = useState<{ placeId: string; visible: boolean } | null>(null);
-  const visible = shown?.placeId === placeId && shown.visible;
-  const shownFor = useRef<string | null>(null);
+export function useDrawHint(accountId: string | number, placeId: string) {
+  const storageKey = `${KEY}${accountId}:${placeId}`;
+  const [shown, setShown] = useState<{ key: string; visible: boolean } | null>(null);
+  const visible = shown?.key === storageKey && shown.visible;
 
   useEffect(() => {
     let alive = true;
-    AsyncStorage.getItem(KEY + placeId)
+    AsyncStorage.getItem(storageKey)
       .then((seen) => {
-        if (alive) {
-          shownFor.current = placeId;
-          setShown({ placeId, visible: !seen });
-        }
+        if (alive) setShown({ key: storageKey, visible: !seen });
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [placeId]);
+  }, [storageKey]);
 
   const dismiss = useCallback(() => {
-    setShown({ placeId, visible: false });
-    if (shownFor.current)
-      AsyncStorage.setItem(KEY + shownFor.current, "1").catch(() => {});
-  }, [placeId]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const timer = setTimeout(dismiss, AUTO_HIDE_MS);
-    return () => clearTimeout(timer);
-  }, [visible, dismiss]);
+    setShown({ key: storageKey, visible: false });
+    AsyncStorage.setItem(storageKey, "1").catch(() => {});
+  }, [storageKey]);
 
   return { visible, dismiss };
 }

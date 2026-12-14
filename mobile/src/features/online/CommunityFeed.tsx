@@ -8,8 +8,13 @@ import {
   View,
 } from "react-native";
 import { Image } from "expo-image";
-import { Button, Copy, Field, colors, styles } from "../../components/ui";
+import { Button, Copy, colors, styles } from "../../components/ui";
 import { API_URL, api, authHeaders } from "../../services/api";
+import {
+  SquirrelStickerComment,
+  SquirrelStickerPicker,
+  isSquirrelStickerId,
+} from "./SquirrelSticker";
 
 type Reaction = "heart" | "like" | "sad";
 type CommunityPost = {
@@ -158,7 +163,7 @@ export default function CommunityFeed({ imageScope }: { imageScope: string }) {
 
   async function submitComment(postId: string) {
     const text = commentDraft.trim();
-    if (!text) return;
+    if (!isSquirrelStickerId(text)) return;
     setCommentSending(postId);
     setError("");
     try {
@@ -361,22 +366,22 @@ export default function CommunityFeed({ imageScope }: { imageScope: string }) {
                       >
                         {comment.author_name}
                       </Text>
-                      <Copy>{comment.text}</Copy>
+                      <SquirrelStickerComment value={comment.text} />
                     </View>
                   ))
                 ) : (
                   <Copy muted>첫 댓글을 남겨 보세요.</Copy>
                 )}
-                <Field
-                  label="댓글 작성"
-                  value={commentDraft}
-                  onChangeText={setCommentDraft}
-                  maxLength={2000}
-                  placeholder="작품을 보고 떠오른 마음을 적어 주세요"
+                <SquirrelStickerPicker
+                  selectedId={commentDraft}
+                  onSelect={setCommentDraft}
                 />
                 <Button
                   label={commentSending === post.id ? "등록 중…" : "댓글 등록"}
-                  disabled={commentSending === post.id || !commentDraft.trim()}
+                  disabled={
+                    commentSending === post.id ||
+                    !isSquirrelStickerId(commentDraft.trim())
+                  }
                   onPress={() => void submitComment(post.id)}
                 />
               </View>

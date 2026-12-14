@@ -201,7 +201,7 @@ export default function OnlineChat({
   }
   const { state, update } = useStore();
   const place = places[session.place_id];
-  const drawHint = useDrawHint(session.place_id);
+  const drawHint = useDrawHint(account.id, session.place_id);
   async function reload() {
     const version = messageVersion.current;
     const next = await api<OnlineMessage[]>(`/sessions/${session.id}/messages`);
@@ -632,10 +632,7 @@ export default function OnlineChat({
                     loading ||
                     !messages.some((m) => m.role === "user")
                   }
-                  onPress={() => {
-                    drawHint.dismiss();
-                    onDiary();
-                  }}
+                  onPress={onDiary}
                 />
               </DrawHintPulse>
             )}

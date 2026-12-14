@@ -35,7 +35,7 @@ def share(diary):
     assert response.status_code == 200, response.text
     post = response.json()
     assert client.post(f"/posts/{post['id']}/reaction", json={'reaction': 'heart'}).status_code == 200
-    assert client.post(f"/posts/{post['id']}/comments", json={'text': 'comment'}).status_code == 200
+    assert client.post(f"/posts/{post['id']}/comments", json={'text': 'listen'}).status_code == 200
     return post
 
 

@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 import time
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, delete, func, update
 from sqlalchemy.exc import IntegrityError
 from .db import Db, User, Diary, SharedPost, PostReaction, PostComment
@@ -42,7 +42,21 @@ class ReactionInput(BaseModel):
     reaction: Literal['heart', 'like', 'sad']
 
 class CommentInput(BaseModel):
-    text: str = Field(min_length=1, max_length=2000)
+    text: str = Field(min_length=1, max_length=16)
+
+    @field_validator('text')
+    @classmethod
+    def squirrel_sticker_only(cls, value: str) -> str:
+        # Community comments are limited to the squirrel sticker picker in mobile.
+        allowed = {
+            'listen', 'agree', 'my_word', 'typing', 'you_can', 'okay',
+            'oh_no', 'huh', 'understood', 'too_much', 'boil', 'not_that',
+            'tears', 'upset', 'tired', 'gasp', 'love', 'best', 'relieved',
+            'heart', 'well_done', 'nice',
+        }
+        if value.strip() not in allowed:
+            raise ValueError('댓글은 목록의 다람쥐 이모티콘 하나만 사용할 수 있어요.')
+        return value.strip()
 
 def community_post_json(db, rows, user):
     ids = [row.id for row in rows]

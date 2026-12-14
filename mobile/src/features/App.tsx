@@ -39,6 +39,11 @@ import Chat from "./Chat";
 import PlaceCards from "./PlaceCards";
 import DiaryEditor from "./DiaryEditor";
 import { DISCUSSION_LOCAL_KEY } from "./discussion/localService";
+import {
+  SquirrelStickerComment,
+  SquirrelStickerPicker,
+  isSquirrelStickerId,
+} from "./online/SquirrelSticker";
 
 type Tab = "places" | "records" | "feed";
 type Modal =
@@ -744,27 +749,27 @@ export default function App() {
                 {state.posts
                   .find((v) => v.id === modal.post.id)
                   ?.comments.map((c, i) => (
-                    <View key={i} style={styles.card}>
-                      <Copy>익명의 산책자: {c}</Copy>
+                    <View key={i} style={[styles.card, { gap: 6 }]}>
+                      <Copy muted>익명의 산책자</Copy>
+                      <SquirrelStickerComment value={c} />
                     </View>
                   ))}
-                <Field
-                  label="댓글 내용"
-                  value={comment}
-                  onChangeText={setComment}
-                  multiline
-                  maxLength={500}
+                <SquirrelStickerPicker
+                  selectedId={comment}
+                  onSelect={setComment}
                 />
                 <Button
                   label="로컬 댓글 등록"
-                  disabled={!comment.trim()}
+                  disabled={!isSquirrelStickerId(comment.trim())}
                   onPress={() => {
+                    const stickerId = comment.trim();
+                    if (!isSquirrelStickerId(stickerId)) return;
                     const postId = modal.post.id;
                     update((s) => ({
                       ...s,
                       posts: s.posts.map((v) =>
                         v.id === postId
-                          ? { ...v, comments: [...v.comments, comment.trim()] }
+                          ? { ...v, comments: [...v.comments, stickerId] }
                           : v,
                       ),
                     }));
